@@ -20,6 +20,7 @@ export const healthRoutes: FastifyPluginAsyncZod<HealthRoutesOptions> = async (a
         tags: ['Health'],
         summary: 'Verifica se a API e o banco de dados estão respondendo',
         description: 'Usado pelo healthcheck do Docker. Não exige autenticação.',
+        security: [],
         response: {
           200: healthResponseSchema.describe('API e banco operacionais'),
           503: healthResponseSchema.describe('Banco de dados indisponível'),

@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
+import { authErrorResponses } from '../../shared/http/error-response.schema';
 import type { ProductRepository } from './product.repository';
 
 const productSchema = z.object({
@@ -26,7 +27,10 @@ export const productsRoutes: FastifyPluginAsyncZod<ProductsRoutesOptions> = asyn
         description:
           'Retorna os produtos ativos. Use o `id` de cada produto em `items[].productId` ao criar um pagamento. ' +
           'O preço é sempre calculado pelo servidor a partir deste catálogo.',
-        response: { 200: productListResponseSchema.describe('Produtos disponíveis para compra') },
+        response: {
+          200: productListResponseSchema.describe('Produtos disponíveis para compra'),
+          ...authErrorResponses,
+        },
       },
     },
     async () => {

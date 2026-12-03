@@ -21,3 +21,8 @@ export type ErrorResponse = z.infer<typeof errorResponseSchema>;
 export function errorResponse(description: string) {
   return errorResponseSchema.describe(description);
 }
+
+/** Respostas de autenticação comuns a todas as rotas protegidas por API key. */
+export const authErrorResponses = {
+  401: errorResponse('API key ausente ou inválida (UNAUTHORIZED)'),
+};

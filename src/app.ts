@@ -20,6 +20,7 @@ import { PaymentRepository } from './modules/payments/repositories/payment.repos
 import { PaymentService } from './modules/payments/services/payment.service';
 import { ProductRepository } from './modules/products/product.repository';
 import { productsRoutes } from './modules/products/products.routes';
+import { API_KEY_HEADER, protectWithApiKey } from './shared/http/api-key-auth';
 import { registerErrorHandler } from './shared/http/error-handler';
 
 /**
@@ -86,6 +87,19 @@ export async function buildApp(deps: AppDependencies, options: BuildAppOptions =
         { name: 'Products', description: 'Catálogo de produtos digitais' },
         { name: 'Health', description: 'Disponibilidade da API' },
       ],
+      components: {
+        securitySchemes: {
+          apiKey: {
+            type: 'apiKey',
+            in: 'header',
+            name: API_KEY_HEADER,
+            description:
+              'API_KEY (papel client): criar, consultar e listar. ADMIN_API_KEY (papel admin): também reembolsar.',
+          },
+        },
+      },
+      // Todas as rotas exigem a API key, exceto as que declaram `security: []` (health).
+      security: [{ apiKey: [] }],
     },
     transform: jsonSchemaTransform,
   });
@@ -95,7 +109,8 @@ export async function buildApp(deps: AppDependencies, options: BuildAppOptions =
     staticCSP: true,
     // A API roda em HTTP localmente; o CSP padrão do swagger-ui forçaria HTTPS.
     transformStaticCSP: (header) => header.replace(/\s*upgrade-insecure-requests;?/, ''),
-    uiConfig: { docExpansion: 'list', deepLinking: true },
+    // persistAuthorization: a API key informada em "Authorize" sobrevive a recarregar a página.
+    uiConfig: { docExpansion: 'list', deepLinking: true, persistAuthorization: true },
   });
 
   await app.register(healthRoutes, {
@@ -122,8 +137,15 @@ export async function buildApp(deps: AppDependencies, options: BuildAppOptions =
     app.log.child({ module: 'payments' }),
   );
 
-  await app.register(productsRoutes, { productRepository });
-  await app.register(paymentsRoutes, { paymentService });
+  // Rotas de negócio: exigem API key. Health e documentação ficam públicos.
+  await app.register(async (protectedScope) => {
+    protectWithApiKey(protectedScope, [
+      { key: env.API_KEY, role: 'client' },
+      { key: env.ADMIN_API_KEY, role: 'admin' },
+    ]);
+    await protectedScope.register(productsRoutes, { productRepository });
+    await protectedScope.register(paymentsRoutes, { paymentService });
+  });
 
   return app;
 }

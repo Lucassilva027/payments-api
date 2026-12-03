@@ -1,5 +1,6 @@
 import request from 'supertest';
 import type { App } from '../../../app';
+import { ADMIN_API_KEY, CLIENT_API_KEY } from '../../../../test/helpers/api-keys';
 import { buildTestApp } from '../../../../test/helpers/app';
 import { PRODUCTS, resetDatabase, testPrisma } from '../../../../test/helpers/database';
 import { FakeGateway } from '../../../../test/helpers/fake-gateway';
@@ -48,7 +49,10 @@ describe('Payments API (integração)', () => {
     await testPrisma.$disconnect();
   });
 
-  const api = () => request(app.server);
+  /** Requisições com a API key de cliente (papel client). */
+  const api = () => request.agent(app.server).set('x-api-key', CLIENT_API_KEY);
+  /** Requisições com a API key de administrador (necessária para reembolso). */
+  const admin = () => request.agent(app.server).set('x-api-key', ADMIN_API_KEY);
 
   async function createPayment(overrides: Record<string, unknown> = {}) {
     const response = await api().post('/payments').send(validBody(overrides)).expect(201);
@@ -486,7 +490,7 @@ describe('Payments API (integração)', () => {
     it('200: reembolsa um pagamento pago e registra a transição', async () => {
       const { id } = await createPayment();
 
-      const response = await api().post(`/payments/${id}/refund`).send({ reason: 'Cliente desistiu' }).expect(200);
+      const response = await admin().post(`/payments/${id}/refund`).send({ reason: 'Cliente desistiu' }).expect(200);
 
       expect(response.body.status).toBe('refunded');
       expect(response.body.gateway.status).toBe('refunded');
@@ -504,7 +508,7 @@ describe('Payments API (integração)', () => {
     it('200: o corpo é opcional', async () => {
       const { id } = await createPayment();
 
-      await api().post(`/payments/${id}/refund`).expect(200);
+      await admin().post(`/payments/${id}/refund`).expect(200);
     });
 
     it.each([
@@ -513,7 +517,7 @@ describe('Payments API (integração)', () => {
     ])('422: pagamento %s não pode ser reembolsado', async (_case, simulatedOutcome, status) => {
       const { id } = await createPayment({ simulatedOutcome });
 
-      const response = await api().post(`/payments/${id}/refund`).send({});
+      const response = await admin().post(`/payments/${id}/refund`).send({});
 
       expect(response.status).toBe(422);
       expect(response.body).toMatchObject({ code: 'PAYMENT_NOT_REFUNDABLE', details: { paymentId: id, status } });
@@ -522,23 +526,23 @@ describe('Payments API (integração)', () => {
 
     it('422: não reembolsa duas vezes', async () => {
       const { id } = await createPayment();
-      await api().post(`/payments/${id}/refund`).expect(200);
+      await admin().post(`/payments/${id}/refund`).expect(200);
 
-      const response = await api().post(`/payments/${id}/refund`);
+      const response = await admin().post(`/payments/${id}/refund`);
 
       expect(response.status).toBe(422);
       expect(gateway.refundCharge).toHaveBeenCalledTimes(1);
     });
 
     it('404: pagamento inexistente', async () => {
-      await api().post(`/payments/${UNKNOWN_ID}/refund`).expect(404);
+      await admin().post(`/payments/${UNKNOWN_ID}/refund`).expect(404);
     });
 
     it('falha do gateway no reembolso: responde 503 e o pagamento continua "paid"', async () => {
       const { id } = await createPayment();
       gateway.refundCharge.mockRejectedValueOnce(new GatewayUnavailableError());
 
-      const response = await api().post(`/payments/${id}/refund`);
+      const response = await admin().post(`/payments/${id}/refund`);
 
       expect(response.status).toBe(503);
       expect(response.body.details.paymentId).toBe(id);
@@ -550,8 +554,8 @@ describe('Payments API (integração)', () => {
       const { id } = await createPayment();
 
       const responses = await Promise.all([
-        api().post(`/payments/${id}/refund`),
-        api().post(`/payments/${id}/refund`),
+        admin().post(`/payments/${id}/refund`),
+        admin().post(`/payments/${id}/refund`),
       ]);
 
       const statuses = responses.map((r) => r.status).sort();

@@ -1,5 +1,5 @@
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
-import { errorResponse } from '../../../shared/http/error-response.schema';
+import { authErrorResponses, errorResponse } from '../../../shared/http/error-response.schema';
 import type { PaymentService } from '../services/payment.service';
 import {
   createPaymentBodySchema,
@@ -44,6 +44,7 @@ export const paymentsRoutes: FastifyPluginAsyncZod<PaymentsRoutesOptions> = asyn
           200: paymentResponseSchema.describe(
             'Idempotency-Key repetida com o mesmo corpo: devolve o pagamento original (header Idempotent-Replayed: true)',
           ),
+          ...authErrorResponses,
           400: errorResponse('Dados de entrada inválidos (VALIDATION_ERROR)'),
           422: errorResponse('Produto indisponível (PRODUCT_NOT_AVAILABLE) ou chave reutilizada (IDEMPOTENCY_KEY_REUSED)'),
           ...gatewayErrorResponses,
@@ -76,6 +77,7 @@ export const paymentsRoutes: FastifyPluginAsyncZod<PaymentsRoutesOptions> = asyn
         querystring: listPaymentsQuerySchema,
         response: {
           200: paymentListResponseSchema.describe('Página de pagamentos'),
+          ...authErrorResponses,
           400: errorResponse('Filtro inválido (VALIDATION_ERROR)'),
         },
       },
@@ -95,6 +97,7 @@ export const paymentsRoutes: FastifyPluginAsyncZod<PaymentsRoutesOptions> = asyn
         params: paymentIdParamsSchema,
         response: {
           200: paymentResponseSchema.describe('Pagamento encontrado'),
+          ...authErrorResponses,
           400: errorResponse('ID não é um UUID válido (VALIDATION_ERROR)'),
           404: errorResponse('Pagamento não encontrado (NOT_FOUND)'),
         },
@@ -106,17 +109,20 @@ export const paymentsRoutes: FastifyPluginAsyncZod<PaymentsRoutesOptions> = asyn
   app.post(
     '/payments/:id/refund',
     {
+      config: { requiredRole: 'admin' },
       schema: {
         tags: ['Payments'],
         summary: 'Reembolsa um pagamento aprovado',
         description:
-          'Só pagamentos `paid` podem ser reembolsados. O reembolso é solicitado ao gateway; se ele falhar, ' +
+          '**Exige a ADMIN_API_KEY.** Só pagamentos `paid` podem ser reembolsados. O reembolso é solicitado ao gateway; se ele falhar, ' +
           'o pagamento continua `paid`.',
         params: paymentIdParamsSchema,
         body: refundPaymentBodySchema,
         response: {
           200: paymentResponseSchema.describe('Pagamento reembolsado'),
+          ...authErrorResponses,
           400: errorResponse('Dados de entrada inválidos (VALIDATION_ERROR)'),
+          403: errorResponse('API key sem permissão: reembolso exige a chave de administrador (FORBIDDEN)'),
           404: errorResponse('Pagamento não encontrado (NOT_FOUND)'),
           409: errorResponse('Status alterado por outra operação simultânea (PAYMENT_STATUS_CHANGED)'),
           422: errorResponse('Pagamento não está `paid` (PAYMENT_NOT_REFUNDABLE)'),

@@ -28,6 +28,18 @@ export class AppError extends Error {
   }
 }
 
+export class UnauthorizedError extends AppError {
+  constructor() {
+    super(401, 'UNAUTHORIZED', 'API key ausente ou inválida. Envie-a no header x-api-key.');
+  }
+}
+
+export class ForbiddenError extends AppError {
+  constructor(message = 'Esta API key não tem permissão para esta operação.') {
+    super(403, 'FORBIDDEN', message);
+  }
+}
+
 export class NotFoundError extends AppError {
   constructor(resource: string, id: string) {
     super(404, 'NOT_FOUND', `${resource} não encontrado(a).`, { resource, id });

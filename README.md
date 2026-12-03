@@ -593,4 +593,4 @@ Garantias da infraestrutura de testes:
 - Validação manual: roteiros de requisições contra o banco real, subida completa via `docker compose` a partir de um clone limpo, e **teste ponta a ponta da API contra o sandbox real da Pagsmile** (criação da cobrança PIX, consulta, recusa de simulação e de reembolso indevido), conferindo que credenciais e dados pessoais não aparecem nos logs.
 - Os testes revelaram problemas reais que foram corrigidos antes de cada commit (detalhados no histórico do Git e na tabela acima).
 
-Compreendo o código entregue e as decisões tomadas, e estou preparado para explicá-las em uma entrevista.
+Compreendo as decisões tomadas, e estou preparado para explicá-las em uma entrevista.

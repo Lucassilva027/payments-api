@@ -128,3 +128,48 @@ describe('Limite de requisições atrás de proxy (IP do cliente via X-Forwarded
     await app.close();
   });
 });
+
+describe('Limite de requisições pelo header de IP da Cloudflare (CLIENT_IP_HEADER)', () => {
+  async function appWithClientIpHeader() {
+    const app = await buildApp(
+      { prisma: testPrisma, gateway: new FakeGateway() },
+      { logger: false, rateLimit: { max: 2, timeWindowMs: 60_000, clientIpHeader: 'cf-connecting-ip' } },
+    );
+    await app.ready();
+    return app;
+  }
+
+  function fromClient(app: App, cfConnectingIp: string, forwardedFor = '9.9.9.9') {
+    return app.inject({
+      method: 'GET',
+      url: '/products',
+      headers: { 'x-api-key': CLIENT_API_KEY, 'cf-connecting-ip': cfConnectingIp, 'x-forwarded-for': forwardedFor },
+    });
+  }
+
+  afterAll(async () => {
+    await testPrisma.$disconnect();
+  });
+
+  it('cada IP real (CF-Connecting-IP) tem o seu limite; X-Forwarded-For é ignorado', async () => {
+    const app = await appWithClientIpHeader();
+
+    expect((await fromClient(app, '203.0.113.7', '1.1.1.1')).statusCode).toBe(200);
+    expect((await fromClient(app, '203.0.113.7', '2.2.2.2')).statusCode).toBe(200);
+    expect((await fromClient(app, '203.0.113.7', '3.3.3.3')).statusCode).toBe(429);
+    expect((await fromClient(app, '198.51.100.9')).statusCode).toBe(200);
+    await app.close();
+  });
+
+  it('valor que não é um IP no header não vira chave: cai no IP da conexão', async () => {
+    const app = await appWithClientIpHeader();
+
+    const statuses = [];
+    for (const junk of ['lixo-1', 'lixo-2', 'lixo-3']) {
+      statuses.push((await fromClient(app, junk)).statusCode);
+    }
+
+    expect(statuses).toEqual([200, 200, 429]);
+    await app.close();
+  });
+});

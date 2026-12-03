@@ -62,6 +62,12 @@ describe('parseEnv', () => {
     expect(parseEnv({ ...valid, TRUST_PROXY: value }).TRUST_PROXY).toEqual(expected);
   });
 
+  it('CLIENT_IP_HEADER é normalizado para minúsculas e rejeita nomes inválidos', () => {
+    expect(parseEnv({ ...valid, CLIENT_IP_HEADER: 'CF-Connecting-IP' }).CLIENT_IP_HEADER).toBe('cf-connecting-ip');
+    expect(parseEnv(valid).CLIENT_IP_HEADER).toBeUndefined();
+    expect(errorOf({ ...valid, CLIENT_IP_HEADER: 'x-ip; drop' })).toMatch(/CLIENT_IP_HEADER/);
+  });
+
   it('a mensagem de erro cita o nome das variáveis, nunca os valores', () => {
     const message = errorOf({ ...valid, API_KEY: 'valor-secreto-curto', PAGSMILE_BASE_URL: 'nao-e-url' });
 

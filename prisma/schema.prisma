@@ -92,6 +92,7 @@ model Payment {
 
   items         PaymentItem[]
   statusHistory PaymentStatusHistory[]
+  webhookEvents WebhookEvent[]
 
   @@index([status])
   @@index([buyerEmail])
@@ -114,6 +115,26 @@ model PaymentItem {
 
   @@index([paymentId])
   @@map("payment_items")
+}
+
+/// Notificações (webhooks) recebidas dos gateways, para idempotência e auditoria.
+/// O mesmo evento (cobrança + status) reenviado pelo gateway é reconhecido pelo UNIQUE.
+model WebhookEvent {
+  id         String   @id @default(uuid()) @db.Uuid
+  provider   String   @db.VarChar(32)
+  /// Identifica o evento: "<trade_no>:<trade_status>".
+  eventKey   String   @map("event_key") @db.VarChar(255)
+  paymentId  String?  @map("payment_id") @db.Uuid
+  rawStatus  String   @map("raw_status") @db.VarChar(50)
+  /// applied: mudou o pagamento; ignored: nada a fazer (pagamento inexistente, status final etc.).
+  outcome    String   @db.VarChar(20)
+  receivedAt DateTime @default(now()) @map("received_at") @db.Timestamptz(3)
+
+  payment Payment? @relation(fields: [paymentId], references: [id], onDelete: SetNull)
+
+  @@unique([provider, eventKey])
+  @@index([paymentId])
+  @@map("webhook_events")
 }
 
 /// Trilha de auditoria: uma linha por transição de estado.

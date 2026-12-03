@@ -190,7 +190,7 @@ export class PagsmileGateway implements PaymentGateway {
   }
 
   private mapStatus(rawStatus: string, operation: string): GatewayChargeStatus {
-    const status = STATUS_MAP[rawStatus];
+    const status = toPagsmileChargeStatus(rawStatus);
     if (!status) {
       this.logger.error({ gateway: this.name, operation, rawStatus }, 'gateway: status desconhecido');
       throw new GatewayInvalidResponseError();
@@ -216,6 +216,11 @@ export class PagsmileGateway implements PaymentGateway {
     this.logger.error(context, 'gateway: operação recusada pelo gateway');
     return new GatewayRequestError(400);
   }
+}
+
+/** Converte um status da Pagsmile para o status normalizado; null se for desconhecido. */
+export function toPagsmileChargeStatus(rawStatus: string): GatewayChargeStatus | null {
+  return Object.hasOwn(STATUS_MAP, rawStatus) ? STATUS_MAP[rawStatus]! : null;
 }
 
 /**

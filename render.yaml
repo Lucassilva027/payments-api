@@ -34,6 +34,12 @@ services:
         value: "16258292145316638"
       - key: PAGSMILE_SECURITY_KEY
         value: Pagsmile_sk_d501d5dcd5298d97c06e3b28b069fcff7459f6673b21c11ea6743908396d9615
+      # Endereço público que a Pagsmile chama com as notificações (webhook).
+      - key: PAGSMILE_NOTIFY_URL
+        value: https://payments-api-fzme.onrender.com/webhooks/pagsmile
+      # Chave que valida a assinatura dos webhooks; gerada pelo Render (veja em Environment).
+      - key: PAGSMILE_WEBHOOK_SECRET
+        generateValue: true
 
 databases:
   - name: payments-db

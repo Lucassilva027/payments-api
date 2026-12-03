@@ -33,6 +33,9 @@ const envSchema = z.object({
   PAGSMILE_APP_ID: z.string().trim().min(1),
   PAGSMILE_SECURITY_KEY: z.string().trim().min(1),
   PAGSMILE_NOTIFY_URL: z.url({ protocol: /^https?$/ }).default('http://localhost:3333/webhooks/pagsmile'),
+  // Chave secreta usada pela Pagsmile para assinar as notificações (HMAC-SHA256).
+  // Sem ela, POST /webhooks/pagsmile responde 503 (webhook não configurado).
+  PAGSMILE_WEBHOOK_SECRET: z.string().min(16, 'PAGSMILE_WEBHOOK_SECRET deve ter pelo menos 16 caracteres').optional(),
   GATEWAY_TIMEOUT_MS: z.coerce.number().int().positive().max(60_000).default(8_000),
 })
   .refine((vars) => vars.API_KEY !== vars.ADMIN_API_KEY, {

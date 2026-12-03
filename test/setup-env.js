@@ -18,3 +18,4 @@ process.env.ADMIN_API_KEY = 'test-admin-api-key-0123456789abcdef';
 process.env.PAGSMILE_BASE_URL = 'https://pagsmile.test.invalid';
 process.env.PAGSMILE_APP_ID = 'test-app-id-never-sent';
 process.env.PAGSMILE_SECURITY_KEY = 'test-security-key-never-sent';
+process.env.PAGSMILE_WEBHOOK_SECRET = 'test-webhook-secret-0123456789';

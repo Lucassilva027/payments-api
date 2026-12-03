@@ -37,7 +37,7 @@ export const PRODUCTS = {
 /** Apaga todos os dados e recria o catálogo de teste. Chamado antes de cada teste. */
 export async function resetDatabase(): Promise<void> {
   await testPrisma.$executeRawUnsafe(
-    'TRUNCATE TABLE payment_status_history, payment_items, payments, products RESTART IDENTITY CASCADE',
+    'TRUNCATE TABLE webhook_events, payment_status_history, payment_items, payments, products RESTART IDENTITY CASCADE',
   );
   await testPrisma.product.createMany({ data: Object.values(PRODUCTS) });
 }

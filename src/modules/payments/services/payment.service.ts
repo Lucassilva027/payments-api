@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import type { PaymentStatus } from '@prisma/client';
 import type { FastifyBaseLogger } from 'fastify';
 import { BusinessRuleError, NotFoundError } from '../../../shared/errors/app-error';
 import type { ProductRepository } from '../../products/product.repository';
@@ -7,7 +8,12 @@ import {
   GatewayTimeoutError,
   PaymentGatewayError,
 } from '../gateways/gateway.errors';
-import type { CreateChargeResult, GetChargeResult, PaymentGateway } from '../gateways/payment-gateway';
+import type {
+  CreateChargeResult,
+  GatewayChargeStatus,
+  GetChargeResult,
+  PaymentGateway,
+} from '../gateways/payment-gateway';
 import {
   isUniqueViolation,
   type NewPaymentItem,
@@ -15,7 +21,9 @@ import {
   type PaymentRepository,
   type PaymentSummary,
   type PaymentWithRelations,
+  PaymentStatusChangedError,
 } from '../repositories/payment.repository';
+import type { WebhookEventRepository } from '../repositories/webhook-event.repository';
 import type { CreatePaymentBody, ListPaymentsQuery } from '../schemas/payment.schemas';
 
 const CURRENCY = 'BRL';
@@ -34,6 +42,32 @@ export interface PaymentListResult {
   meta: { page: number; pageSize: number; total: number; totalPages: number };
 }
 
+/** Notificação de mudança de status enviada pelo gateway (webhook), já autenticada. */
+export interface GatewayNotification {
+  provider: string;
+  /** Nossa referência enviada na criação da cobrança (= ID do pagamento). */
+  reference: string;
+  gatewayTransactionId: string;
+  rawStatus: string;
+  /** Status normalizado; null quando o status do gateway é desconhecido. */
+  status: GatewayChargeStatus | null;
+}
+
+/**
+ * applied: o pagamento mudou de status; ignored: nada a fazer (pagamento
+ * inexistente, já em estado final, status desconhecido...); duplicate: evento
+ * já recebido antes (reenvio do gateway).
+ */
+export type NotificationOutcome = 'applied' | 'ignored' | 'duplicate';
+
+export interface NotificationResult {
+  outcome: NotificationOutcome;
+  paymentId: string | null;
+  paymentStatus: PaymentStatus | null;
+}
+
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 /**
  * Regras de negócio dos pagamentos. Orquestra catálogo, banco e gateway;
  * não conhece HTTP (rotas) nem detalhes do gateway concreto.
@@ -44,6 +78,7 @@ export class PaymentService {
     private readonly products: ProductRepository,
     private readonly gateway: PaymentGateway,
     private readonly logger: FastifyBaseLogger,
+    private readonly webhookEvents: WebhookEventRepository,
   ) {}
 
   get gatewayName(): string {
@@ -227,6 +262,74 @@ export class PaymentService {
     });
     this.logger.info({ paymentId: id }, 'pagamento reembolsado');
     return refunded;
+  }
+
+  /**
+   * Aplica uma notificação (webhook) do gateway, de forma idempotente:
+   * - o mesmo evento (cobrança + status) reenviado é reconhecido e não reaplicado;
+   * - processing -> paid / failed conforme o status (mesma regra do sync);
+   * - paid + REFUNDED -> refunded (confirmação de reembolso);
+   * - qualquer outra combinação é registrada e ignorada (ex.: pagamento já em
+   *   estado final, notificação fora de ordem, cobrança de outro pagamento).
+   */
+  async handleGatewayNotification(notification: GatewayNotification): Promise<NotificationResult> {
+    const eventKey = `${notification.gatewayTransactionId}:${notification.rawStatus}`;
+    const duplicate = (payment: PaymentWithRelations | null): NotificationResult => ({
+      outcome: 'duplicate',
+      paymentId: payment?.id ?? null,
+      paymentStatus: payment?.status ?? null,
+    });
+
+    if (await this.webhookEvents.exists(notification.provider, eventKey)) {
+      return duplicate(null);
+    }
+
+    const payment = UUID_PATTERN.test(notification.reference)
+      ? await this.payments.findById(notification.reference)
+      : null;
+    let current = payment;
+    let outcome: 'applied' | 'ignored' = 'ignored';
+
+    // A cobrança notificada precisa ser a mesma que gravamos para este pagamento.
+    const sameCharge =
+      payment && (!payment.gatewayTransactionId || payment.gatewayTransactionId === notification.gatewayTransactionId);
+
+    if (payment && sameCharge && notification.status) {
+      try {
+        if (payment.status === 'processing') {
+          current = await this.applyGatewayStatus(
+            payment.id,
+            { status: notification.status, rawStatus: notification.rawStatus },
+            { gatewayTransactionId: notification.gatewayTransactionId, gatewayStatus: notification.rawStatus },
+          );
+        } else if (payment.status === 'paid' && notification.status === 'refunded') {
+          current = await this.payments.transition(payment.id, 'paid', 'refunded', {
+            reason: 'Reembolso confirmado pelo gateway',
+            data: { gatewayStatus: notification.rawStatus },
+          });
+        }
+        outcome = current!.status !== payment.status ? 'applied' : 'ignored';
+      } catch (error) {
+        // Outra entrega simultânea do mesmo evento mudou o pagamento primeiro.
+        if (error instanceof PaymentStatusChangedError) return duplicate(payment);
+        throw error;
+      }
+    }
+
+    const recorded = await this.webhookEvents.record({
+      provider: notification.provider,
+      eventKey,
+      paymentId: payment?.id ?? null,
+      rawStatus: notification.rawStatus,
+      outcome,
+    });
+    if (!recorded) return duplicate(current);
+
+    this.logger.info(
+      { paymentId: payment?.id ?? null, rawStatus: notification.rawStatus, outcome },
+      'notificação do gateway processada',
+    );
+    return { outcome, paymentId: payment?.id ?? null, paymentStatus: current?.status ?? null };
   }
 
   // -------------------------------------------------------------------------

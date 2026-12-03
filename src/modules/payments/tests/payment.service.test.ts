@@ -8,7 +8,8 @@ import {
   GatewayUnavailableError,
 } from '../gateways/gateway.errors';
 import type { PaymentGateway } from '../gateways/payment-gateway';
-import type { PaymentRepository, PaymentWithRelations } from '../repositories/payment.repository';
+import { PaymentStatusChangedError, type PaymentRepository, type PaymentWithRelations } from '../repositories/payment.repository';
+import type { WebhookEventRepository } from '../repositories/webhook-event.repository';
 import type { CreatePaymentBody } from '../schemas/payment.schemas';
 import { PaymentService, hashRequest, parseDateBoundary } from '../services/payment.service';
 
@@ -80,14 +81,16 @@ function setup() {
       .mockResolvedValue({ gatewayTransactionId: 'gw-1', status: 'approved', rawStatus: 'SUCCESS' }),
   };
   const logger = { info: jest.fn(), warn: jest.fn(), error: jest.fn() };
+  const webhookEvents = { exists: jest.fn().mockResolvedValue(false), record: jest.fn().mockResolvedValue(true) };
 
   const service = new PaymentService(
     payments as unknown as PaymentRepository,
     products as unknown as ProductRepository,
     gateway as unknown as PaymentGateway,
     logger as unknown as FastifyBaseLogger,
+    webhookEvents as unknown as WebhookEventRepository,
   );
-  return { service, payments, products, gateway, logger };
+  return { service, payments, products, gateway, logger, webhookEvents };
 }
 
 async function captureError(promise: Promise<unknown>) {

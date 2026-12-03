@@ -13,10 +13,12 @@ import {
 import { env } from './config/env';
 import './config/zod';
 import { healthRoutes } from './modules/health/health.routes';
+import { pagsmileWebhookRoutes } from './modules/payments/controllers/pagsmile-webhook.controller';
 import { paymentsRoutes } from './modules/payments/controllers/payments.controller';
 import { PagsmileGateway } from './modules/payments/gateways/pagsmile.gateway';
 import type { PaymentGateway } from './modules/payments/gateways/payment-gateway';
 import { PaymentRepository } from './modules/payments/repositories/payment.repository';
+import { WebhookEventRepository } from './modules/payments/repositories/webhook-event.repository';
 import { PaymentService } from './modules/payments/services/payment.service';
 import { ProductRepository } from './modules/products/product.repository';
 import { productsRoutes } from './modules/products/products.routes';
@@ -39,6 +41,8 @@ export interface BuildAppOptions {
   logger?: FastifyServerOptions['logger'];
   /** Sobrescreve o limite de requisições (padrão: RATE_LIMIT_MAX por minuto). */
   rateLimit?: RateLimitOptions;
+  /** Sobrescreve PAGSMILE_WEBHOOK_SECRET; null desativa o recebimento de webhooks. */
+  webhookSecret?: string | null;
 }
 
 function defaultLogger(): FastifyServerOptions['logger'] {
@@ -92,6 +96,7 @@ export async function buildApp(deps: AppDependencies, options: BuildAppOptions =
       tags: [
         { name: 'Payments', description: 'Criação, consulta, histórico, sincronização e reembolso de pagamentos' },
         { name: 'Products', description: 'Catálogo de produtos digitais' },
+        { name: 'Webhooks', description: 'Notificações recebidas do gateway (Pagsmile)' },
         { name: 'Health', description: 'Disponibilidade da API' },
       ],
       components: {
@@ -148,9 +153,17 @@ export async function buildApp(deps: AppDependencies, options: BuildAppOptions =
     productRepository,
     gateway,
     app.log.child({ module: 'payments' }),
+    new WebhookEventRepository(deps.prisma),
   );
 
   // Rotas de negócio: exigem API key. Health e documentação ficam públicos.
+  // Webhook da Pagsmile: autenticado pela assinatura HMAC, não pela API key.
+  await app.register(pagsmileWebhookRoutes, {
+    paymentService,
+    secret: options.webhookSecret === undefined ? env.PAGSMILE_WEBHOOK_SECRET : (options.webhookSecret ?? undefined),
+    appId: env.PAGSMILE_APP_ID,
+  });
+
   await app.register(async (protectedScope) => {
     // O limite vem antes da autenticação: tentativas com chave inválida também contam.
     await registerRateLimit(protectedScope, options.rateLimit ?? { max: env.RATE_LIMIT_MAX, timeWindowMs: 60_000 });

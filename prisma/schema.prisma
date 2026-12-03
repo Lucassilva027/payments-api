@@ -1,5 +1,10 @@
 // Schema do banco de dados (PostgreSQL).
 // Documentação: https://www.prisma.io/docs/orm/prisma-schema
+//
+// Convenções:
+// - valores monetários em centavos (Int), nunca em ponto flutuante;
+// - tabelas e colunas em snake_case no banco (@@map/@map), camelCase no código;
+// - IDs UUID gerados pela aplicação.
 
 generator client {
   provider      = "prisma-client-js"
@@ -9,4 +14,115 @@ generator client {
 datasource db {
   provider = "postgresql"
   url      = env("DATABASE_URL")
+}
+
+/// Estados possíveis de um pagamento.
+/// pending -> processing -> paid | failed ; paid -> refunded
+enum PaymentStatus {
+  pending
+  processing
+  paid
+  failed
+  refunded
+
+  @@map("payment_status")
+}
+
+/// Métodos aceitos. O staging do Juntos Se Faz documenta apenas PIX.
+enum PaymentMethod {
+  pix
+
+  @@map("payment_method")
+}
+
+enum ProductType {
+  ebook
+  course
+  template
+
+  @@map("product_type")
+}
+
+/// Catálogo da loja. O preço cobrado vem SEMPRE daqui, nunca do cliente.
+model Product {
+  id           String      @id @default(uuid()) @db.Uuid
+  sku          String      @unique @db.VarChar(64)
+  name         String      @db.VarChar(200)
+  type         ProductType
+  priceInCents Int         @map("price_in_cents")
+  active       Boolean     @default(true)
+  createdAt    DateTime    @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt    DateTime    @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  paymentItems PaymentItem[]
+
+  @@map("products")
+}
+
+model Payment {
+  id            String        @id @default(uuid()) @db.Uuid
+  status        PaymentStatus @default(pending)
+  method        PaymentMethod
+  amountInCents Int           @map("amount_in_cents")
+  currency      String        @default("BRL") @db.Char(3)
+
+  buyerName  String @map("buyer_name") @db.VarChar(120)
+  buyerEmail String @map("buyer_email") @db.VarChar(254)
+
+  /// Chave enviada pelo cliente no header Idempotency-Key.
+  idempotencyKey String? @unique @map("idempotency_key") @db.VarChar(255)
+  /// Hash do corpo da requisição original: a mesma chave com outro corpo é rejeitada.
+  requestHash    String? @map("request_hash") @db.Char(64)
+
+  /// Dados devolvidos pelo gateway (nunca credenciais).
+  gatewayTransactionId String? @map("gateway_transaction_id") @db.VarChar(255)
+  gatewayStatus        String? @map("gateway_status") @db.VarChar(50)
+  pixCode              String? @map("pix_code")
+
+  /// Motivo da falha (recusa do gateway ou erro de integração).
+  failureCode    String? @map("failure_code") @db.VarChar(50)
+  failureMessage String? @map("failure_message") @db.VarChar(500)
+
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  items         PaymentItem[]
+  statusHistory PaymentStatusHistory[]
+
+  @@index([status])
+  @@index([buyerEmail])
+  @@index([createdAt])
+  @@map("payments")
+}
+
+/// Item do pedido. Nome e preço são copiados do produto no momento da compra,
+/// para que alterações futuras no catálogo não mudem pedidos antigos.
+model PaymentItem {
+  id               String @id @default(uuid()) @db.Uuid
+  paymentId        String @map("payment_id") @db.Uuid
+  productId        String @map("product_id") @db.Uuid
+  productName      String @map("product_name") @db.VarChar(200)
+  unitPriceInCents Int    @map("unit_price_in_cents")
+  quantity         Int
+
+  payment Payment @relation(fields: [paymentId], references: [id], onDelete: Cascade)
+  product Product @relation(fields: [productId], references: [id], onDelete: Restrict)
+
+  @@index([paymentId])
+  @@map("payment_items")
+}
+
+/// Trilha de auditoria: uma linha por transição de estado.
+model PaymentStatusHistory {
+  id         String         @id @default(uuid()) @db.Uuid
+  paymentId  String         @map("payment_id") @db.Uuid
+  fromStatus PaymentStatus? @map("from_status")
+  toStatus   PaymentStatus  @map("to_status")
+  reason     String?        @db.VarChar(500)
+  createdAt  DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  payment Payment @relation(fields: [paymentId], references: [id], onDelete: Cascade)
+
+  @@index([paymentId, createdAt])
+  @@map("payment_status_history")
 }

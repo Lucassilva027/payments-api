@@ -22,6 +22,7 @@ import { ProductRepository } from './modules/products/product.repository';
 import { productsRoutes } from './modules/products/products.routes';
 import { API_KEY_HEADER, protectWithApiKey } from './shared/http/api-key-auth';
 import { registerErrorHandler } from './shared/http/error-handler';
+import { markNullableBodiesAsOptional } from './shared/http/openapi';
 import { registerRateLimit, type RateLimitOptions } from './shared/http/rate-limit';
 
 /**
@@ -108,6 +109,10 @@ export async function buildApp(deps: AppDependencies, options: BuildAppOptions =
       security: [{ apiKey: [] }],
     },
     transform: jsonSchemaTransform,
+    transformObject: (documentObject) =>
+      'openapiObject' in documentObject
+        ? markNullableBodiesAsOptional(documentObject.openapiObject)
+        : documentObject.swaggerObject,
   });
 
   await app.register(swaggerUi, {

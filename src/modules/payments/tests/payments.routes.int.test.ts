@@ -700,6 +700,9 @@ describe('Payments API (integração)', () => {
           '/health',
         ]),
       );
+      // Corpo opcional (reembolso) não aparece como obrigatório; o de criação sim.
+      expect(response.body.paths['/payments/{id}/refund'].post.requestBody.required).toBe(false);
+      expect(response.body.paths['/payments'].post.requestBody.required).toBe(true);
     });
 
     it('envia cabeçalhos de segurança (helmet)', async () => {

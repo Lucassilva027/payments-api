@@ -13,6 +13,11 @@ import {
 import { env } from './config/env';
 import './config/zod';
 import { healthRoutes } from './modules/health/health.routes';
+import { paymentsRoutes } from './modules/payments/controllers/payments.controller';
+import { JuntosSeFazGateway } from './modules/payments/gateways/juntos-se-faz.gateway';
+import type { PaymentGateway } from './modules/payments/gateways/payment-gateway';
+import { PaymentRepository } from './modules/payments/repositories/payment.repository';
+import { PaymentService } from './modules/payments/services/payment.service';
 import { ProductRepository } from './modules/products/product.repository';
 import { productsRoutes } from './modules/products/products.routes';
 import { registerErrorHandler } from './shared/http/error-handler';
@@ -23,6 +28,8 @@ import { registerErrorHandler } from './shared/http/error-handler';
  */
 export interface AppDependencies {
   prisma: PrismaClient;
+  /** Opcional: se omitido, usa o gateway real (Juntos Se Faz) configurado pelo .env. */
+  gateway?: PaymentGateway;
 }
 
 export interface BuildAppOptions {
@@ -75,6 +82,7 @@ export async function buildApp(deps: AppDependencies, options: BuildAppOptions =
       },
       servers: [{ url: `http://localhost:${env.PORT}`, description: 'Ambiente local' }],
       tags: [
+        { name: 'Payments', description: 'Criação, consulta, histórico e reembolso de pagamentos' },
         { name: 'Products', description: 'Catálogo de produtos digitais' },
         { name: 'Health', description: 'Disponibilidade da API' },
       ],
@@ -96,7 +104,26 @@ export async function buildApp(deps: AppDependencies, options: BuildAppOptions =
     },
   });
 
-  await app.register(productsRoutes, { productRepository: new ProductRepository(deps.prisma) });
+  const productRepository = new ProductRepository(deps.prisma);
+  const gateway =
+    deps.gateway ??
+    new JuntosSeFazGateway(
+      {
+        baseUrl: env.JUNTOS_SE_FAZ_BASE_URL,
+        token: env.JUNTOS_SE_FAZ_TOKEN,
+        timeoutMs: env.GATEWAY_TIMEOUT_MS,
+      },
+      app.log.child({ module: 'gateway' }),
+    );
+  const paymentService = new PaymentService(
+    new PaymentRepository(deps.prisma),
+    productRepository,
+    gateway,
+    app.log.child({ module: 'payments' }),
+  );
+
+  await app.register(productsRoutes, { productRepository });
+  await app.register(paymentsRoutes, { paymentService });
 
   return app;
 }

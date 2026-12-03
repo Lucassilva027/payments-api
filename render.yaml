@@ -18,10 +18,14 @@ services:
       # do Render (faixas privadas) e a Cloudflare na frente dele (https://www.cloudflare.com/ips).
       # NÃO usar "true": o Render repassa o X-Forwarded-For enviado pelo cliente, que poderia
       # forjar um IP novo a cada requisição e contornar o limite.
-      # O Render fica atrás da Cloudflare, que põe o IP real do cliente em CF-Connecting-IP e
-      # sobrescreve o valor que o cliente mandar: é a fonte usada pelo limite de requisições.
+      # Se este header chegar com o IP do cliente (posto pela Cloudflare), ele identifica o
+      # cliente no limite. Na verificação feita neste deploy, os clientes continuaram dividindo
+      # um único limite (ver README, "Decisões e limitações"); por isso o limite abaixo é maior.
       - key: CLIENT_IP_HEADER
         value: cf-connecting-ip
+      # Limite efetivamente global neste deploy: folga para vários avaliadores ao mesmo tempo.
+      - key: RATE_LIMIT_MAX
+        value: "300"
       - key: TRUST_PROXY
         value: "loopback,linklocal,uniquelocal,100.64.0.0/10,173.245.48.0/20,103.21.244.0/22,103.22.200.0/22,103.31.4.0/22,141.101.64.0/18,108.162.192.0/18,190.93.240.0/20,188.114.96.0/20,197.234.240.0/22,198.41.128.0/17,162.158.0.0/15,104.16.0.0/13,104.24.0.0/14,172.64.0.0/13,131.0.72.0/22,2400:cb00::/32,2606:4700::/32,2803:f800::/32,2405:b500::/32,2405:8100::/32,2a06:98c0::/29,2c0f:f248::/32"
       - key: DATABASE_URL

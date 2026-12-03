@@ -24,6 +24,7 @@ Desenvolvida como solução do desafio técnico para a vaga de Desenvolvedor Bac
 - [Swagger UI: consultar e testar a API](#swagger-ui-consultar-e-testar-a-api)
 - [Variáveis de ambiente](#variáveis-de-ambiente)
 - [Execução local sem Docker](#execução-local-sem-docker)
+- [Deploy (Render)](#deploy-render)
 - [Testes](#testes)
 - [Segurança](#segurança)
 - [Decisões e limitações conhecidas](#decisões-e-limitações-conhecidas)
@@ -435,6 +436,25 @@ npm run dev                   # http://localhost:3333/docs (recarrega ao salvar)
 | `npm run db:seed`          | Cadastra ou atualiza o catálogo (idempotente) |
 
 > Se a API e o Compose rodarem ao mesmo tempo, a porta 3333 entra em conflito: pare o serviço `app` (`docker compose stop app`) ou mude `PORT` no `.env`.
+
+---
+
+## Deploy (Render)
+
+O repositório inclui um Blueprint do Render ([`render.yaml`](render.yaml)) que cria a API (Docker) e um PostgreSQL, ambos no plano gratuito.
+
+1. Crie uma conta em https://render.com (pode entrar com o GitHub).
+2. No Dashboard: **New → Blueprint**, selecione este repositório e clique em **Apply**.
+3. Aguarde o deploy. A URL pública aparece no serviço `payments-api` (algo como `https://payments-api-xxxx.onrender.com`).
+4. As API keys são geradas pelo Render: veja em **payments-api → Environment** os valores de `API_KEY` e `ADMIN_API_KEY`.
+
+Como funciona:
+
+- O Render constrói o **último estágio** do Dockerfile (`release`), que aplica as migrations e o seed (idempotentes) a cada inicialização e então sobe a API. O plano gratuito não oferece um passo separado de pre-deploy para migrations. O Docker Compose e o CI continuam usando o estágio `runtime`, mais enxuto.
+- `DATABASE_URL` vem do banco criado pelo Blueprint; as credenciais da Pagsmile são as públicas de sandbox; a API escuta na porta definida pelo Render (`PORT=10000`).
+- O Swagger usa um endereço de servidor relativo, então o *Try it out* funciona tanto em `localhost` quanto na URL pública.
+
+Limitações do plano gratuito: o serviço **hiberna após 15 minutos sem requisições**, e a primeira requisição depois disso leva cerca de **1 minuto** para responder; o PostgreSQL gratuito **expira 30 dias** após a criação.
 
 ---
 

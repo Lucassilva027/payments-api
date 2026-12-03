@@ -8,21 +8,36 @@ import { z } from 'zod';
  * - message: texto legível em português;
  * - details: contexto opcional (campos inválidos, IDs, transições permitidas).
  */
-export const errorResponseSchema = z
-  .object({
-    code: z.string().meta({ example: 'VALIDATION_ERROR' }),
-    message: z.string().meta({ example: 'Dados de entrada inválidos.' }),
-    details: z.unknown().optional(),
-  });
+export const errorResponseSchema = z.object({
+  code: z.string(),
+  message: z.string(),
+  details: z.unknown().optional(),
+});
 
 export type ErrorResponse = z.infer<typeof errorResponseSchema>;
 
-/** Gera a resposta de erro documentada com uma descrição específica do endpoint. */
-export function errorResponse(description: string) {
-  return errorResponseSchema.describe(description);
+/**
+ * Resposta de erro documentada, com descrição e exemplo próprios de cada caso
+ * (o Swagger mostra o exemplo exato que a API devolve naquela situação).
+ */
+export function errorResponse(description: string, example: ErrorResponse) {
+  return errorResponseSchema.meta({ description, example });
 }
+
+/** Exemplos reutilizados por várias rotas. */
+export const errorExamples = {
+  validation: (field: string, message: string, location = 'body'): ErrorResponse => ({
+    code: 'VALIDATION_ERROR',
+    message: 'Dados de entrada inválidos.',
+    details: { location, issues: [{ field, message }] },
+  }),
+  unauthorized: {
+    code: 'UNAUTHORIZED',
+    message: 'API key ausente ou inválida. Envie-a no header x-api-key.',
+  },
+} satisfies Record<string, ErrorResponse | ((...args: string[]) => ErrorResponse)>;
 
 /** Respostas de autenticação comuns a todas as rotas protegidas por API key. */
 export const authErrorResponses = {
-  401: errorResponse('API key ausente ou inválida (UNAUTHORIZED)'),
+  401: errorResponse('API key ausente ou inválida (UNAUTHORIZED)', errorExamples.unauthorized),
 };

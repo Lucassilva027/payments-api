@@ -1,6 +1,7 @@
 import type { FastifyPluginAsyncZod } from 'fastify-type-provider-zod';
-import { authErrorResponses, errorResponse } from '../../../shared/http/error-response.schema';
+import { authErrorResponses, errorExamples, errorResponse } from '../../../shared/http/error-response.schema';
 import type { PaymentService } from '../services/payment.service';
+import { paymentErrorExamples, paymentExamples, paymentListExample } from '../schemas/payment.examples';
 import {
   createPaymentBodySchema,
   createPaymentHeadersSchema,
@@ -17,10 +18,26 @@ export interface PaymentsRoutesOptions {
 }
 
 const gatewayErrorResponses = {
-  502: errorResponse('Gateway respondeu com erro ou resposta inválida (GATEWAY_ERROR, GATEWAY_INVALID_RESPONSE)'),
-  503: errorResponse('Gateway indisponível ou limitando requisições (GATEWAY_UNAVAILABLE, GATEWAY_RATE_LIMITED)'),
-  504: errorResponse('Gateway não respondeu a tempo (GATEWAY_TIMEOUT)'),
+  502: errorResponse(
+    'Gateway respondeu com erro ou resposta inválida (GATEWAY_ERROR, GATEWAY_INVALID_RESPONSE)',
+    paymentErrorExamples.gatewayError,
+  ),
+  503: errorResponse(
+    'Gateway indisponível ou limitando requisições (GATEWAY_UNAVAILABLE, GATEWAY_RATE_LIMITED)',
+    paymentErrorExamples.gatewayUnavailable,
+  ),
+  504: errorResponse('Gateway não respondeu a tempo (GATEWAY_TIMEOUT)', paymentErrorExamples.gatewayTimeout),
 };
+
+const invalidIdResponse = errorResponse(
+  'ID não é um UUID válido (VALIDATION_ERROR)',
+  errorExamples.validation('id', 'Formato do UUID inválido', 'params'),
+);
+const notFoundResponse = errorResponse('Pagamento não encontrado (NOT_FOUND)', paymentErrorExamples.notFound);
+const statusChangedResponse = errorResponse(
+  'Status alterado por outra operação simultânea (PAYMENT_STATUS_CHANGED)',
+  paymentErrorExamples.statusChanged,
+);
 
 /** Camada HTTP: valida entrada (via schema), chama o service e formata a saída. Sem regra de negócio. */
 export const paymentsRoutes: FastifyPluginAsyncZod<PaymentsRoutesOptions> = async (app, { paymentService }) => {
@@ -42,13 +59,24 @@ export const paymentsRoutes: FastifyPluginAsyncZod<PaymentsRoutesOptions> = asyn
         headers: createPaymentHeadersSchema,
         body: createPaymentBodySchema,
         response: {
-          201: paymentResponseSchema.describe('Pagamento criado (aprovado, recusado ou aguardando)'),
-          200: paymentResponseSchema.describe(
-            'Idempotency-Key repetida com o mesmo corpo: devolve o pagamento original (header Idempotent-Replayed: true)',
-          ),
+          201: paymentResponseSchema.meta({
+            description: 'Pagamento criado; o PIX aguarda pagamento (`processing`)',
+            example: paymentExamples.processing,
+          }),
+          200: paymentResponseSchema.meta({
+            description:
+              'Idempotency-Key repetida com o mesmo corpo: devolve o pagamento original (header Idempotent-Replayed: true)',
+            example: paymentExamples.processing,
+          }),
           ...authErrorResponses,
-          400: errorResponse('Dados de entrada inválidos (VALIDATION_ERROR)'),
-          422: errorResponse('Produto indisponível (PRODUCT_NOT_AVAILABLE) ou chave reutilizada (IDEMPOTENCY_KEY_REUSED)'),
+          400: errorResponse(
+            'Dados de entrada inválidos (VALIDATION_ERROR)',
+            errorExamples.validation('buyer.document', 'CPF inválido.'),
+          ),
+          422: errorResponse(
+            'Produto indisponível (PRODUCT_NOT_AVAILABLE) ou chave reutilizada (IDEMPOTENCY_KEY_REUSED)',
+            paymentErrorExamples.productNotAvailable,
+          ),
           ...gatewayErrorResponses,
         },
       },
@@ -78,9 +106,16 @@ export const paymentsRoutes: FastifyPluginAsyncZod<PaymentsRoutesOptions> = asyn
         description: 'Ordenado do mais recente para o mais antigo. Todos os filtros são opcionais e combináveis.',
         querystring: listPaymentsQuerySchema,
         response: {
-          200: paymentListResponseSchema.describe('Página de pagamentos'),
+          200: paymentListResponseSchema.meta({ description: 'Página de pagamentos', example: paymentListExample }),
           ...authErrorResponses,
-          400: errorResponse('Filtro inválido (VALIDATION_ERROR)'),
+          400: errorResponse(
+            'Filtro inválido (VALIDATION_ERROR)',
+            errorExamples.validation(
+              'status',
+              'Opção inválida: esperava uma das seguintes opções: "pending"|"processing"|"paid"|"failed"|"refunded"',
+              'querystring',
+            ),
+          ),
         },
       },
     },
@@ -98,10 +133,10 @@ export const paymentsRoutes: FastifyPluginAsyncZod<PaymentsRoutesOptions> = asyn
         summary: 'Consulta um pagamento: status atual, itens, dados do gateway e histórico de estados',
         params: paymentIdParamsSchema,
         response: {
-          200: paymentResponseSchema.describe('Pagamento encontrado'),
+          200: paymentResponseSchema.meta({ description: 'Pagamento encontrado', example: paymentExamples.processing }),
           ...authErrorResponses,
-          400: errorResponse('ID não é um UUID válido (VALIDATION_ERROR)'),
-          404: errorResponse('Pagamento não encontrado (NOT_FOUND)'),
+          400: invalidIdResponse,
+          404: notFoundResponse,
         },
       },
     },
@@ -121,13 +156,19 @@ export const paymentsRoutes: FastifyPluginAsyncZod<PaymentsRoutesOptions> = asyn
         params: paymentIdParamsSchema,
         body: refundPaymentBodySchema,
         response: {
-          200: paymentResponseSchema.describe('Pagamento reembolsado'),
+          200: paymentResponseSchema.meta({ description: 'Pagamento reembolsado', example: paymentExamples.refunded }),
           ...authErrorResponses,
-          400: errorResponse('Dados de entrada inválidos (VALIDATION_ERROR)'),
-          403: errorResponse('API key sem permissão: reembolso exige a chave de administrador (FORBIDDEN)'),
-          404: errorResponse('Pagamento não encontrado (NOT_FOUND)'),
-          409: errorResponse('Status alterado por outra operação simultânea (PAYMENT_STATUS_CHANGED)'),
-          422: errorResponse('Pagamento não está `paid` (PAYMENT_NOT_REFUNDABLE)'),
+          400: errorResponse(
+            'Dados de entrada inválidos (VALIDATION_ERROR)',
+            errorExamples.validation('reason', 'Pequeno demais: esperava que o texto tivesse >= 3 caracteres'),
+          ),
+          403: errorResponse(
+            'API key sem permissão: reembolso exige a chave de administrador (FORBIDDEN)',
+            paymentErrorExamples.forbidden,
+          ),
+          404: notFoundResponse,
+          409: statusChangedResponse,
+          422: errorResponse('Pagamento não está `paid` (PAYMENT_NOT_REFUNDABLE)', paymentErrorExamples.notRefundable),
           ...gatewayErrorResponses,
         },
       },
@@ -148,11 +189,14 @@ export const paymentsRoutes: FastifyPluginAsyncZod<PaymentsRoutesOptions> = asyn
           'Pagamentos em outros status são devolvidos sem consultar o gateway.',
         params: paymentIdParamsSchema,
         response: {
-          200: paymentResponseSchema.describe('Pagamento após a sincronização'),
+          200: paymentResponseSchema.meta({
+            description: 'Pagamento após a sincronização (no exemplo, o PIX foi pago)',
+            example: paymentExamples.paid,
+          }),
           ...authErrorResponses,
-          400: errorResponse('ID não é um UUID válido (VALIDATION_ERROR)'),
-          404: errorResponse('Pagamento não encontrado (NOT_FOUND)'),
-          409: errorResponse('Status alterado por outra operação simultânea (PAYMENT_STATUS_CHANGED)'),
+          400: invalidIdResponse,
+          404: notFoundResponse,
+          409: statusChangedResponse,
           ...gatewayErrorResponses,
         },
       },

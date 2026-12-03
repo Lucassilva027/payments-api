@@ -91,7 +91,7 @@ export const createPaymentHeadersSchema = z.looseObject({
 });
 
 export const paymentIdParamsSchema = z.object({
-  id: z.uuid().meta({ description: 'ID do pagamento', example: EXAMPLE_PAYMENT_ID }),
+  id: z.uuid().meta({ description: 'ID do pagamento (use o `id` devolvido por POST /payments ou GET /payments)' }),
 });
 
 const dateOrDateTime = z.union([z.iso.date(), z.iso.datetime({ offset: true })]);

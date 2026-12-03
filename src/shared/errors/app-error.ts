@@ -40,6 +40,16 @@ export class ForbiddenError extends AppError {
   }
 }
 
+export class RateLimitedError extends AppError {
+  constructor(limit: number, retryAfterSeconds: number) {
+    super(429, 'RATE_LIMITED', 'Limite de requisições excedido. Tente novamente em instantes.', {
+      limit,
+      retryAfterSeconds,
+    });
+    this.headers['Retry-After'] = String(retryAfterSeconds);
+  }
+}
+
 export class NotFoundError extends AppError {
   constructor(resource: string, id: string) {
     super(404, 'NOT_FOUND', `${resource} não encontrado(a).`, { resource, id });

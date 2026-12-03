@@ -50,15 +50,18 @@ export function createApiKeyResolver(keys: ApiKeyConfig[]) {
 }
 
 /**
- * Protege todas as rotas registradas em `scope`. Roda no `onRequest`, antes de
- * ler o corpo e validar a entrada: quem não está autenticado recebe 401 sem
- * descobrir nada sobre o formato esperado.
+ * Protege todas as rotas registradas em `scope`.
+ *
+ * Roda no `preParsing`: antes de ler o corpo e validar a entrada (quem não está
+ * autenticado recebe 401 sem descobrir nada sobre o formato esperado), mas
+ * depois do `onRequest`, onde o limite de requisições conta a tentativa. Assim,
+ * tentativas com chave inválida também consomem o limite.
  */
 export function protectWithApiKey(scope: FastifyInstance, keys: ApiKeyConfig[]): void {
   const resolveRole = createApiKeyResolver(keys);
 
   scope.decorateRequest('apiRole', null);
-  scope.addHook('onRequest', async (request: FastifyRequest) => {
+  scope.addHook('preParsing', async (request: FastifyRequest, _reply, payload) => {
     const role = resolveRole(request.headers[API_KEY_HEADER]);
     if (!role) throw new UnauthorizedError();
 
@@ -66,5 +69,6 @@ export function protectWithApiKey(scope: FastifyInstance, keys: ApiKeyConfig[]):
     if (request.routeOptions.config.requiredRole === 'admin' && role !== 'admin') {
       throw new ForbiddenError('Esta operação exige a API key de administrador.');
     }
+    return payload;
   });
 }

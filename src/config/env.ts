@@ -22,6 +22,12 @@ const envSchema = z.object({
   API_KEY: z.string().min(32, 'API_KEY deve ter pelo menos 32 caracteres'),
   ADMIN_API_KEY: z.string().min(32, 'ADMIN_API_KEY deve ter pelo menos 32 caracteres'),
 
+  // Limite de requisições por IP nas rotas de negócio (janela de 1 minuto).
+  RATE_LIMIT_MAX: z.coerce.number().int().positive().default(100),
+  // true quando a API roda atrás de um proxy reverso (ex.: Render): o IP do
+  // cliente passa a vir do X-Forwarded-For. Localmente deve ficar false.
+  TRUST_PROXY: z.stringbool().default(false),
+
   // Gateway de pagamento Pagsmile (sandbox)
   PAGSMILE_BASE_URL: z.url({ protocol: /^https?$/ }).default('https://gateway-test.pagsmile.com'),
   PAGSMILE_APP_ID: z.string().trim().min(1),

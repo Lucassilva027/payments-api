@@ -4,6 +4,9 @@ const { testDatabaseUrl } = require('./test-database-url');
 
 process.env.NODE_ENV = 'test';
 process.env.LOG_LEVEL = 'silent';
+// Limite alto: os testes fazem muitas requisições seguidas. O limite em si é
+// testado com um valor baixo passado ao buildApp.
+process.env.RATE_LIMIT_MAX = '10000';
 process.env.DATABASE_URL = testDatabaseUrl();
 
 // Chaves fixas usadas pelos testes (ver test/helpers/api-keys.ts).

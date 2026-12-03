@@ -22,6 +22,7 @@ import { ProductRepository } from './modules/products/product.repository';
 import { productsRoutes } from './modules/products/products.routes';
 import { API_KEY_HEADER, protectWithApiKey } from './shared/http/api-key-auth';
 import { registerErrorHandler } from './shared/http/error-handler';
+import { registerRateLimit, type RateLimitOptions } from './shared/http/rate-limit';
 
 /**
  * Dependências externas do app. Recebê-las por parâmetro (em vez de importar
@@ -35,6 +36,8 @@ export interface AppDependencies {
 
 export interface BuildAppOptions {
   logger?: FastifyServerOptions['logger'];
+  /** Sobrescreve o limite de requisições (padrão: RATE_LIMIT_MAX por minuto). */
+  rateLimit?: RateLimitOptions;
 }
 
 function defaultLogger(): FastifyServerOptions['logger'] {
@@ -57,6 +60,7 @@ export async function buildApp(deps: AppDependencies, options: BuildAppOptions =
     logger: options.logger ?? defaultLogger(),
     // Rejeita corpos grandes cedo: nenhum pedido legítimo passa de alguns KB.
     bodyLimit: 64 * 1024,
+    trustProxy: env.TRUST_PROXY,
   }).withTypeProvider<ZodTypeProvider>();
 
   app.setValidatorCompiler(validatorCompiler);
@@ -143,6 +147,8 @@ export async function buildApp(deps: AppDependencies, options: BuildAppOptions =
 
   // Rotas de negócio: exigem API key. Health e documentação ficam públicos.
   await app.register(async (protectedScope) => {
+    // O limite vem antes da autenticação: tentativas com chave inválida também contam.
+    await registerRateLimit(protectedScope, options.rateLimit ?? { max: env.RATE_LIMIT_MAX, timeWindowMs: 60_000 });
     protectWithApiKey(protectedScope, [
       { key: env.API_KEY, role: 'client' },
       { key: env.ADMIN_API_KEY, role: 'admin' },

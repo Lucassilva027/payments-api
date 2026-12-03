@@ -31,13 +31,22 @@ export const errorExamples = {
     message: 'Dados de entrada inválidos.',
     details: { location, issues: [{ field, message }] },
   }),
+  rateLimited: {
+    code: 'RATE_LIMITED',
+    message: 'Limite de requisições excedido. Tente novamente em instantes.',
+    details: { limit: 100, retryAfterSeconds: 42 },
+  },
   unauthorized: {
     code: 'UNAUTHORIZED',
     message: 'API key ausente ou inválida. Envie-a no header x-api-key.',
   },
 } satisfies Record<string, ErrorResponse | ((...args: string[]) => ErrorResponse)>;
 
-/** Respostas de autenticação comuns a todas as rotas protegidas por API key. */
+/** Respostas comuns a todas as rotas protegidas: autenticação e limite de requisições. */
 export const authErrorResponses = {
   401: errorResponse('API key ausente ou inválida (UNAUTHORIZED)', errorExamples.unauthorized),
+  429: errorResponse(
+    'Limite de requisições por IP excedido (RATE_LIMITED); veja o header Retry-After',
+    errorExamples.rateLimited,
+  ),
 };

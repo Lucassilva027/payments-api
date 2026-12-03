@@ -14,7 +14,7 @@ import { env } from './config/env';
 import './config/zod';
 import { healthRoutes } from './modules/health/health.routes';
 import { paymentsRoutes } from './modules/payments/controllers/payments.controller';
-import { JuntosSeFazGateway } from './modules/payments/gateways/juntos-se-faz.gateway';
+import { PagsmileGateway } from './modules/payments/gateways/pagsmile.gateway';
 import type { PaymentGateway } from './modules/payments/gateways/payment-gateway';
 import { PaymentRepository } from './modules/payments/repositories/payment.repository';
 import { PaymentService } from './modules/payments/services/payment.service';
@@ -29,7 +29,7 @@ import { registerErrorHandler } from './shared/http/error-handler';
  */
 export interface AppDependencies {
   prisma: PrismaClient;
-  /** Opcional: se omitido, usa o gateway real (Juntos Se Faz) configurado pelo .env. */
+  /** Opcional: se omitido, usa o gateway real (Pagsmile) configurado pelo .env. */
   gateway?: PaymentGateway;
 }
 
@@ -77,13 +77,13 @@ export async function buildApp(deps: AppDependencies, options: BuildAppOptions =
       info: {
         title: 'Payments API — Loja de produtos digitais',
         description:
-          'API para criar e consultar pagamentos de produtos digitais (e-books, cursos e templates), ' +
-          'integrada ao gateway Juntos Se Faz em ambiente de staging.',
+          'API para criar e consultar pagamentos PIX de produtos digitais (e-books, cursos e templates), ' +
+          'integrada ao gateway Pagsmile em ambiente sandbox.',
         version: '1.0.0',
       },
       servers: [{ url: `http://localhost:${env.PORT}`, description: 'Ambiente local' }],
       tags: [
-        { name: 'Payments', description: 'Criação, consulta, histórico e reembolso de pagamentos' },
+        { name: 'Payments', description: 'Criação, consulta, histórico, sincronização e reembolso de pagamentos' },
         { name: 'Products', description: 'Catálogo de produtos digitais' },
         { name: 'Health', description: 'Disponibilidade da API' },
       ],
@@ -122,10 +122,12 @@ export async function buildApp(deps: AppDependencies, options: BuildAppOptions =
   const productRepository = new ProductRepository(deps.prisma);
   const gateway =
     deps.gateway ??
-    new JuntosSeFazGateway(
+    new PagsmileGateway(
       {
-        baseUrl: env.JUNTOS_SE_FAZ_BASE_URL,
-        token: env.JUNTOS_SE_FAZ_TOKEN,
+        baseUrl: env.PAGSMILE_BASE_URL,
+        appId: env.PAGSMILE_APP_ID,
+        securityKey: env.PAGSMILE_SECURITY_KEY,
+        notifyUrl: env.PAGSMILE_NOTIFY_URL,
         timeoutMs: env.GATEWAY_TIMEOUT_MS,
       },
       app.log.child({ module: 'gateway' }),

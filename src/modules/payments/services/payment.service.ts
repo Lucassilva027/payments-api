@@ -11,6 +11,7 @@ import type { CreateChargeResult, PaymentGateway } from '../gateways/payment-gat
 import {
   isUniqueViolation,
   type NewPaymentItem,
+  type PaymentGatewayData,
   type PaymentRepository,
   type PaymentSummary,
   type PaymentWithRelations,
@@ -18,6 +19,9 @@ import {
 import type { CreatePaymentBody, ListPaymentsQuery } from '../schemas/payment.schemas';
 
 const CURRENCY = 'BRL';
+
+const DECLINED = { failureCode: 'PAYMENT_DECLINED', failureMessage: 'Pagamento recusado pelo gateway.' };
+const FAILED = { failureCode: 'PAYMENT_FAILED', failureMessage: 'O gateway não conseguiu processar o pagamento.' };
 
 export interface CreatePaymentResult {
   payment: PaymentWithRelations;
@@ -53,7 +57,7 @@ export class PaymentService {
    * 3. Grava o pagamento como `pending` (com itens e histórico).
    * 4. Passa para `processing` e envia a cobrança ao gateway.
    * 5. Aplica o resultado: approved -> paid; declined/failed -> failed;
-   *    pending -> continua processing.
+   *    pending -> continua processing (PIX aguardando pagamento).
    * 6. Falha de integração: grava o motivo e devolve o erro (502/503/504)
    *    com o ID do pagamento em `details`.
    */
@@ -76,6 +80,8 @@ export class PaymentService {
         currency: CURRENCY,
         buyerName: input.buyer.name,
         buyerEmail: input.buyer.email,
+        buyerDocument: input.buyer.document,
+        gatewayProvider: this.gateway.name,
         idempotencyKey,
         requestHash,
         items,
@@ -102,8 +108,7 @@ export class PaymentService {
         currency: CURRENCY,
         method: input.paymentMethod,
         description: describeOrder(items),
-        buyer: { name: input.buyer.name, email: input.buyer.email },
-        simulatedOutcome: input.simulatedOutcome,
+        buyer: { name: input.buyer.name, email: input.buyer.email, document: input.buyer.document },
       });
     } catch (error) {
       if (error instanceof PaymentGatewayError) {
@@ -113,7 +118,11 @@ export class PaymentService {
       throw error;
     }
 
-    payment = await this.applyChargeResult(payment.id, charge);
+    payment = await this.applyGatewayStatus(payment.id, charge, {
+      gatewayTransactionId: charge.gatewayTransactionId,
+      gatewayStatus: charge.rawStatus,
+      pixCode: charge.pixCode,
+    });
     this.logger.info({ paymentId: payment.id, status: payment.status }, 'pagamento processado');
     return { payment, replayed: false };
   }
@@ -141,7 +150,7 @@ export class PaymentService {
   }
 
   /**
-   * Reembolso: só pagamentos `paid`. Primeiro o gateway confirma o reembolso;
+   * Reembolso: só pagamentos `paid`. Primeiro o gateway aceita o reembolso;
    * só então gravamos `refunded`. Se o gateway falhar, o pagamento continua `paid`.
    */
   async refundPayment(id: string, reason?: string): Promise<PaymentWithRelations> {
@@ -159,8 +168,14 @@ export class PaymentService {
       throw new Error(`Pagamento ${id} está paid sem gatewayTransactionId`);
     }
 
+    let refund;
     try {
-      await this.gateway.refundCharge({ gatewayTransactionId: payment.gatewayTransactionId, reason });
+      refund = await this.gateway.refundCharge({
+        gatewayTransactionId: payment.gatewayTransactionId,
+        amountInCents: payment.amountInCents,
+        currency: payment.currency,
+        reason,
+      });
     } catch (error) {
       if (error instanceof PaymentGatewayError) throw error.withDetails({ paymentId: id });
       throw error;
@@ -168,7 +183,7 @@ export class PaymentService {
 
     const refunded = await this.payments.transition(id, 'paid', 'refunded', {
       reason: reason ? `Reembolsado: ${reason}` : 'Reembolsado',
-      data: { gatewayStatus: 'refunded' },
+      data: { gatewayStatus: refund.rawStatus },
     });
     this.logger.info({ paymentId: id }, 'pagamento reembolsado');
     return refunded;
@@ -210,43 +225,45 @@ export class PaymentService {
     });
   }
 
-  private async applyChargeResult(paymentId: string, charge: CreateChargeResult): Promise<PaymentWithRelations> {
-    const gatewayData = {
-      gatewayTransactionId: charge.gatewayTransactionId,
-      gatewayStatus: charge.status,
-      pixCode: charge.pixCode,
-    };
-
+  /**
+   * Aplica o status normalizado do gateway a um pagamento em `processing`.
+   */
+  private async applyGatewayStatus(
+    paymentId: string,
+    charge: Pick<CreateChargeResult, 'status' | 'rawStatus'>,
+    gatewayData: PaymentGatewayData,
+  ): Promise<PaymentWithRelations> {
     switch (charge.status) {
       case 'approved':
         return this.payments.transition(paymentId, 'processing', 'paid', {
           reason: 'Aprovado pelo gateway',
-          data: gatewayData,
+          // Limpa um eventual motivo de falha provisório (ex.: timeout que depois se confirmou pago).
+          data: { ...gatewayData, failureCode: null, failureMessage: null },
         });
       case 'declined':
         return this.payments.transition(paymentId, 'processing', 'failed', {
           reason: 'Recusado pelo gateway',
-          data: { ...gatewayData, failureCode: 'PAYMENT_DECLINED', failureMessage: 'Pagamento recusado pelo gateway.' },
+          data: { ...gatewayData, ...DECLINED },
         });
       case 'failed':
         return this.payments.transition(paymentId, 'processing', 'failed', {
           reason: 'Falha informada pelo gateway',
-          data: {
-            ...gatewayData,
-            failureCode: 'PAYMENT_FAILED',
-            failureMessage: 'O gateway não conseguiu processar o pagamento.',
-          },
+          data: { ...gatewayData, ...FAILED },
         });
       case 'pending':
         // Aguardando o pagamento do PIX: continua em processing.
+        return this.payments.update(paymentId, gatewayData);
+      case 'refunded':
+        // Um pagamento em processing não pode estar reembolsado: registra e não muda o status.
+        this.logger.warn({ paymentId, rawStatus: charge.rawStatus }, 'gateway informou reembolso de cobrança não paga');
         return this.payments.update(paymentId, gatewayData);
     }
   }
 
   /**
    * Timeout ou resposta ilegível: a cobrança PODE ter sido criada no gateway,
-   * então o resultado é incerto e o pagamento continua `processing` (num gateway
-   * real, seria conciliado por webhook ou consulta). Nos demais erros o gateway
+   * então o resultado é incerto e o pagamento continua `processing`, aguardando
+   * conciliação. Nos demais erros o gateway
    * claramente não processou a cobrança: o pagamento vai para `failed`.
    */
   private async recordIntegrationFailure(paymentId: string, error: PaymentGatewayError): Promise<void> {

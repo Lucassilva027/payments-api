@@ -28,7 +28,7 @@ enum PaymentStatus {
   @@map("payment_status")
 }
 
-/// Métodos aceitos. O staging do Juntos Se Faz documenta apenas PIX.
+/// Métodos aceitos. Esta loja aceita apenas PIX.
 enum PaymentMethod {
   pix
 
@@ -66,14 +66,18 @@ model Payment {
   amountInCents Int           @map("amount_in_cents")
   currency      String        @default("BRL") @db.Char(3)
 
-  buyerName  String @map("buyer_name") @db.VarChar(120)
-  buyerEmail String @map("buyer_email") @db.VarChar(254)
+  buyerName     String  @map("buyer_name") @db.VarChar(120)
+  buyerEmail    String  @map("buyer_email") @db.VarChar(254)
+  /// CPF do comprador, só dígitos. Exigido pela Pagsmile; nulo em pagamentos anteriores a esse requisito.
+  buyerDocument String? @map("buyer_document") @db.VarChar(14)
 
   /// Chave enviada pelo cliente no header Idempotency-Key.
   idempotencyKey String? @unique @map("idempotency_key") @db.VarChar(255)
   /// Hash do corpo da requisição original: a mesma chave com outro corpo é rejeitada.
   requestHash    String? @map("request_hash") @db.Char(64)
 
+  /// Gateway que processou o pagamento (ex.: "pagsmile"). Reembolso e sincronização usam o mesmo gateway.
+  gatewayProvider      String? @map("gateway_provider") @db.VarChar(32)
   /// Dados devolvidos pelo gateway (nunca credenciais).
   gatewayTransactionId String? @map("gateway_transaction_id") @db.VarChar(255)
   gatewayStatus        String? @map("gateway_status") @db.VarChar(50)

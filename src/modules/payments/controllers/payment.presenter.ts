@@ -1,9 +1,10 @@
+import { maskCpf } from '../../../shared/validation/cpf';
 import type { PaymentSummary, PaymentWithRelations } from '../repositories/payment.repository';
 import type { PaymentResponse, PaymentSummaryResponse } from '../schemas/payment.schemas';
 
 /**
  * Converte o modelo do banco para o contrato público da API.
- * Campos internos (hash de idempotência, chave de idempotência) nunca saem daqui.
+ * Campos internos (hash e chave de idempotência) nunca saem daqui, e o CPF sai mascarado.
  */
 export function toPaymentSummaryResponse(payment: PaymentSummary): PaymentSummaryResponse {
   return {
@@ -12,7 +13,11 @@ export function toPaymentSummaryResponse(payment: PaymentSummary): PaymentSummar
     paymentMethod: payment.method,
     amountInCents: payment.amountInCents,
     currency: payment.currency,
-    buyer: { name: payment.buyerName, email: payment.buyerEmail },
+    buyer: {
+      name: payment.buyerName,
+      email: payment.buyerEmail,
+      document: payment.buyerDocument ? maskCpf(payment.buyerDocument) : null,
+    },
     failure:
       payment.failureCode && payment.failureMessage
         ? { code: payment.failureCode, message: payment.failureMessage }
@@ -22,7 +27,8 @@ export function toPaymentSummaryResponse(payment: PaymentSummary): PaymentSummar
   };
 }
 
-export function toPaymentResponse(payment: PaymentWithRelations, gatewayProvider: string): PaymentResponse {
+/** `fallbackProvider`: gateway ativo, usado para pagamentos antigos que não gravaram o gateway. */
+export function toPaymentResponse(payment: PaymentWithRelations, fallbackProvider: string): PaymentResponse {
   return {
     ...toPaymentSummaryResponse(payment),
     items: payment.items.map((item) => ({
@@ -33,7 +39,7 @@ export function toPaymentResponse(payment: PaymentWithRelations, gatewayProvider
       subtotalInCents: item.unitPriceInCents * item.quantity,
     })),
     gateway: {
-      provider: gatewayProvider,
+      provider: payment.gatewayProvider ?? fallbackProvider,
       transactionId: payment.gatewayTransactionId,
       status: payment.gatewayStatus,
       pixCode: payment.pixCode,

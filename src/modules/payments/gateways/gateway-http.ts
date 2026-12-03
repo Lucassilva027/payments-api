@@ -1,5 +1,5 @@
 import type { FastifyBaseLogger } from 'fastify';
-import { z } from 'zod';
+import type { z } from 'zod';
 import {
   GatewayInvalidResponseError,
   GatewayRateLimitError,
@@ -7,117 +7,53 @@ import {
   GatewayTimeoutError,
   GatewayUnavailableError,
 } from './gateway.errors';
-import type {
-  CreateChargeInput,
-  CreateChargeResult,
-  PaymentGateway,
-  RefundChargeInput,
-  RefundChargeResult,
-} from './payment-gateway';
 
-export interface JuntosSeFazConfig {
+export type FetchFn = typeof fetch;
+
+export interface GatewayHttpClientConfig {
+  /** Nome do gateway, usado nos logs. */
+  gateway: string;
   baseUrl: string;
-  token: string;
   timeoutMs: number;
+  /** Headers enviados em toda chamada (inclui a credencial; nunca são logados). */
+  headers: Record<string, string>;
+  /** Variáveis de ambiente a conferir quando o gateway recusa as credenciais (só para o log). */
+  credentialsHint: string;
 }
-
-type FetchFn = typeof fetch;
-
-/**
- * Contrato mínimo que esperamos das respostas do gateway. Campos extras são
- * ignorados; campos essenciais ausentes ou com tipo errado tornam a resposta
- * inválida (HTTP 502), em vez de gravarmos dados inconsistentes.
- */
-const createChargeResponseSchema = z.object({
-  id: z.string().min(1).max(255),
-  status: z.enum(['pending', 'approved', 'declined', 'failed']),
-  pix_code: z.string().nullish(),
-});
-
-const refundChargeResponseSchema = z.object({
-  id: z.string().min(1).max(255),
-  status: z.literal('refunded'),
-});
 
 const DEFAULT_RETRY_AFTER_SECONDS = 60;
 
 /**
- * Adapter do gateway Juntos Se Faz (ambiente de staging).
- * Documentação: https://www.juntosefaz.com.br/gateway/docs
+ * Transporte HTTP comum aos adapters de gateway.
  *
- * Responsabilidades:
- * - converter o nosso modelo (centavos, camelCase) para o formato do gateway
- *   (valor decimal, snake_case);
- * - aplicar timeout em toda chamada;
- * - traduzir respostas de erro em PaymentGatewayError com o status HTTP certo;
- * - validar o corpo das respostas antes de devolvê-lo à camada de negócio;
- * - nunca registrar o token: ele só existe no header Authorization.
+ * Cuida do que não depende das regras de negócio do gateway: timeout em toda chamada, falhas de
+ * rede, HTTP 429/5xx/4xx, corpo que não é JSON e validação do corpo contra um
+ * schema. Cada falha vira um PaymentGatewayError com o status HTTP que a NOSSA
+ * API deve devolver. O significado de negócio da resposta (aprovado, recusado,
+ * códigos de erro próprios do gateway) fica com o adapter.
+ *
+ * Os headers (com a credencial) nunca são escritos em log.
  */
-export class JuntosSeFazGateway implements PaymentGateway {
-  readonly name = 'juntos-se-faz';
+export class GatewayHttpClient {
   private readonly baseUrl: string;
 
   constructor(
-    private readonly config: JuntosSeFazConfig,
+    private readonly config: GatewayHttpClientConfig,
     private readonly logger: FastifyBaseLogger,
     private readonly fetchFn: FetchFn = globalThis.fetch.bind(globalThis),
   ) {
     this.baseUrl = config.baseUrl.replace(/\/+$/, '');
   }
 
-  async createCharge(input: CreateChargeInput): Promise<CreateChargeResult> {
-    const body = {
-      amount: centsToDecimal(input.amountInCents),
-      currency: input.currency,
-      method: input.method,
-      reference: input.reference,
-      description: input.description,
-      name: input.buyer.name,
-      email: input.buyer.email,
-      metadata: { source: 'payments-api' },
-      // No staging, `status` força o resultado da cobrança (aprovada, recusada ou falha).
-      ...(input.simulatedOutcome && { status: input.simulatedOutcome }),
-    };
-
-    const data = await this.request('createCharge', '/payments', body, createChargeResponseSchema);
-
-    return {
-      gatewayTransactionId: data.id,
-      status: data.status,
-      pixCode: data.pix_code ?? null,
-    };
-  }
-
-  async refundCharge(input: RefundChargeInput): Promise<RefundChargeResult> {
-    const path = `/payments/${encodeURIComponent(input.gatewayTransactionId)}/refund`;
-    const data = await this.request(
-      'refundCharge',
-      path,
-      { reason: input.reason ?? 'requested_by_customer' },
-      refundChargeResponseSchema,
-    );
-
-    return { gatewayTransactionId: data.id, status: data.status };
-  }
-
-  private async request<T>(
-    operation: string,
-    path: string,
-    body: unknown,
-    responseSchema: z.ZodType<T>,
-  ): Promise<T> {
-    const logContext = { gateway: this.name, operation, path };
+  async postJson<T>(operation: string, path: string, body: unknown, responseSchema: z.ZodType<T>): Promise<T> {
+    const logContext = { gateway: this.config.gateway, operation, path };
     const startedAt = performance.now();
     let response: Response;
 
     try {
       response = await this.fetchFn(`${this.baseUrl}${path}`, {
         method: 'POST',
-        headers: {
-          Authorization: `Bearer ${this.config.token}`,
-          'Content-Type': 'application/json',
-          Accept: 'application/json',
-        },
+        headers: { ...this.config.headers, 'Content-Type': 'application/json', Accept: 'application/json' },
         body: JSON.stringify(body),
         signal: AbortSignal.timeout(this.config.timeoutMs),
       });
@@ -145,11 +81,12 @@ export class JuntosSeFazGateway implements PaymentGateway {
         throw new GatewayUnavailableError();
       }
 
-      const message =
+      this.logger.error(
+        { ...context, upstreamError },
         response.status === 401 || response.status === 403
-          ? 'gateway: credenciais recusadas, verifique JUNTOS_SE_FAZ_TOKEN'
-          : 'gateway: resposta de erro';
-      this.logger.error({ ...context, upstreamError }, message);
+          ? this.credentialsRejectedMessage()
+          : 'gateway: resposta de erro',
+      );
       throw new GatewayRequestError(response.status);
     }
 
@@ -176,6 +113,11 @@ export class JuntosSeFazGateway implements PaymentGateway {
     return parsed.data;
   }
 
+  /** Mensagem de log padrão para credenciais recusadas (também usada por adapters que sinalizam isso no corpo). */
+  credentialsRejectedMessage(): string {
+    return `gateway: credenciais recusadas, verifique ${this.config.credentialsHint}`;
+  }
+
   private networkFailure(error: unknown, logContext: Record<string, unknown>) {
     if (isTimeoutError(error)) {
       this.logger.warn({ ...logContext, timeoutMs: this.config.timeoutMs }, 'gateway: tempo limite excedido');
@@ -187,9 +129,14 @@ export class JuntosSeFazGateway implements PaymentGateway {
   }
 }
 
-/** 3990 -> 39.9. O gateway trabalha com valor decimal em reais. */
+/** 3990 -> 39.9 (valor decimal em reais). */
 export function centsToDecimal(amountInCents: number): number {
   return Math.round(amountInCents) / 100;
+}
+
+/** 3990 -> "39.90". Formato de valor exigido pela Pagsmile. */
+export function centsToDecimalString(amountInCents: number): string {
+  return centsToDecimal(amountInCents).toFixed(2);
 }
 
 /**
@@ -209,7 +156,7 @@ function describeNetworkError(error: unknown): string {
 
 /**
  * Lê o tempo de espera sugerido pelo gateway: header `Retry-After` (segundos)
- * ou o parâmetro `t` do header `RateLimit` (formato IETF usado pelo gateway).
+ * ou o parâmetro `t` do header `RateLimit` (formato IETF).
  */
 export function parseRetryAfter(headers: Headers): number {
   const retryAfter = Number(headers.get('retry-after'));

@@ -32,11 +32,13 @@ export const paymentsRoutes: FastifyPluginAsyncZod<PaymentsRoutesOptions> = asyn
     {
       schema: {
         tags: ['Payments'],
-        summary: 'Cria um pagamento e o processa no gateway Juntos Se Faz',
+        summary: 'Cria um pagamento PIX e a cobrança no gateway Pagsmile',
         description:
-          'Calcula o total a partir do catálogo, registra o pagamento, envia a cobrança PIX ao gateway (staging) ' +
-          'e devolve o resultado. Uma recusa do gateway **não** é erro HTTP: o pagamento é criado (201) com ' +
-          '`status: "failed"` e `failure.code: "PAYMENT_DECLINED"`.',
+          'Calcula o total a partir do catálogo, registra o pagamento, cria a cobrança PIX no gateway (sandbox) ' +
+          'e devolve o resultado com o código PIX copia-e-cola. Na Pagsmile o PIX nasce aguardando pagamento ' +
+          '(`status: "processing"`). Uma recusa do gateway ' +
+          '(ex.: CPF rejeitado) **não** é erro HTTP: o pagamento é criado (201) com `status: "failed"` e ' +
+          '`failure.code: "PAYMENT_DECLINED"`.',
         headers: createPaymentHeadersSchema,
         body: createPaymentBodySchema,
         response: {
@@ -132,4 +134,5 @@ export const paymentsRoutes: FastifyPluginAsyncZod<PaymentsRoutesOptions> = asyn
     },
     async (request) => present(await paymentService.refundPayment(request.params.id, request.body?.reason)),
   );
+
 };

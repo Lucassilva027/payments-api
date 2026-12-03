@@ -22,11 +22,11 @@ const envSchema = z.object({
   API_KEY: z.string().min(32, 'API_KEY deve ter pelo menos 32 caracteres'),
   ADMIN_API_KEY: z.string().min(32, 'ADMIN_API_KEY deve ter pelo menos 32 caracteres'),
 
-  // Gateway Juntos Se Faz (ambiente de staging)
-  JUNTOS_SE_FAZ_BASE_URL: z
-    .url({ protocol: /^https?$/ })
-    .default('https://www.juntosefaz.com.br/gateway/api/v1'),
-  JUNTOS_SE_FAZ_TOKEN: z.string().trim().min(1),
+  // Gateway de pagamento Pagsmile (sandbox)
+  PAGSMILE_BASE_URL: z.url({ protocol: /^https?$/ }).default('https://gateway-test.pagsmile.com'),
+  PAGSMILE_APP_ID: z.string().trim().min(1),
+  PAGSMILE_SECURITY_KEY: z.string().trim().min(1),
+  PAGSMILE_NOTIFY_URL: z.url({ protocol: /^https?$/ }).default('http://localhost:3333/webhooks/pagsmile'),
   GATEWAY_TIMEOUT_MS: z.coerce.number().int().positive().max(60_000).default(8_000),
 })
   .refine((vars) => vars.API_KEY !== vars.ADMIN_API_KEY, {
@@ -36,8 +36,11 @@ const envSchema = z.object({
 
 export type Env = z.infer<typeof envSchema>;
 
-function loadEnv(): Env {
-  const parsed = envSchema.safeParse(process.env);
+export function parseEnv(source: NodeJS.ProcessEnv): Env {
+  // `VAR=` (vazia) no .env conta como não definida: assim valem os valores padrão
+  // e uma variável obrigatória vazia é apontada como ausente.
+  const defined = Object.fromEntries(Object.entries(source).filter(([, value]) => value !== undefined && value.trim() !== ''));
+  const parsed = envSchema.safeParse(defined);
 
   if (!parsed.success) {
     // Mostra apenas o nome das variáveis inválidas, nunca os valores.
@@ -48,4 +51,4 @@ function loadEnv(): Env {
   return parsed.data;
 }
 
-export const env = loadEnv();
+export const env = parseEnv(process.env);

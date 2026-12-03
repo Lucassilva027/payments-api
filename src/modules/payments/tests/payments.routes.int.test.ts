@@ -4,6 +4,7 @@ import { ADMIN_API_KEY, CLIENT_API_KEY } from '../../../../test/helpers/api-keys
 import { buildTestApp } from '../../../../test/helpers/app';
 import { PRODUCTS, resetDatabase, testPrisma } from '../../../../test/helpers/database';
 import { FakeGateway } from '../../../../test/helpers/fake-gateway';
+import type { GatewayChargeStatus } from '../gateways/payment-gateway';
 import {
   GatewayInvalidResponseError,
   GatewayRateLimitError,
@@ -17,13 +18,12 @@ const UNKNOWN_ID = '11111111-1111-4111-8111-111111111111';
 
 function validBody(overrides: Record<string, unknown> = {}) {
   return {
-    buyer: { name: 'Maria Silva', email: 'Maria.Silva@Example.com' },
+    buyer: { name: 'Maria Silva', email: 'Maria.Silva@Example.com', document: '11032341882' },
     items: [
       { productId: PRODUCTS.ebook.id, quantity: 2 },
       { productId: PRODUCTS.course.id, quantity: 1 },
     ],
     paymentMethod: 'pix',
-    simulatedOutcome: 'approved',
     ...overrides,
   };
 }
@@ -54,7 +54,9 @@ describe('Payments API (integração)', () => {
   /** Requisições com a API key de administrador (necessária para reembolso). */
   const admin = () => request.agent(app.server).set('x-api-key', ADMIN_API_KEY);
 
-  async function createPayment(overrides: Record<string, unknown> = {}) {
+  /** Cria um pagamento via API; `outcome` define o resultado da cobrança no gateway falso (padrão: aprovado). */
+  async function createPayment(overrides: Record<string, unknown> = {}, outcome?: GatewayChargeStatus) {
+    if (outcome) gateway.nextChargeStatus(outcome);
     const response = await api().post('/payments').send(validBody(overrides)).expect(201);
     return response.body;
   }
@@ -71,12 +73,12 @@ describe('Payments API (integração)', () => {
         paymentMethod: 'pix',
         amountInCents: EXPECTED_TOTAL,
         currency: 'BRL',
-        buyer: { name: 'Maria Silva', email: 'maria.silva@example.com' },
+        buyer: { name: 'Maria Silva', email: 'maria.silva@example.com', document: '***.323.418-**' },
         failure: null,
         gateway: {
           provider: 'fake-gateway',
           transactionId: `fake_${response.body.id}`,
-          status: 'approved',
+          status: 'SUCCESS',
           pixCode: `SIMULATED_PIX_${response.body.id}`,
         },
       });
@@ -115,8 +117,7 @@ describe('Payments API (integração)', () => {
           amountInCents: EXPECTED_TOTAL,
           currency: 'BRL',
           method: 'pix',
-          buyer: { name: 'Maria Silva', email: 'maria.silva@example.com' },
-          simulatedOutcome: 'approved',
+          buyer: { name: 'Maria Silva', email: 'maria.silva@example.com', document: '11032341882' },
         }),
       );
     });
@@ -135,35 +136,46 @@ describe('Payments API (integração)', () => {
     });
 
     it('201: pagamento recusado pelo gateway é criado com status "failed" (não é erro HTTP)', async () => {
-      const response = await api()
-        .post('/payments')
-        .send(validBody({ simulatedOutcome: 'declined' }))
-        .expect(201);
+      gateway.nextChargeStatus('declined');
+
+      const response = await api().post('/payments').send(validBody()).expect(201);
 
       expect(response.body.status).toBe('failed');
       expect(response.body.failure).toEqual({
         code: 'PAYMENT_DECLINED',
         message: 'Pagamento recusado pelo gateway.',
       });
-      expect(response.body.gateway.status).toBe('declined');
+      expect(response.body.gateway.status).toBe('REFUSED');
     });
 
     it('201: falha informada pelo gateway gera status "failed" com PAYMENT_FAILED', async () => {
-      const response = await api()
-        .post('/payments')
-        .send(validBody({ simulatedOutcome: 'failed' }))
-        .expect(201);
+      gateway.nextChargeStatus('failed');
+
+      const response = await api().post('/payments').send(validBody()).expect(201);
 
       expect(response.body).toMatchObject({ status: 'failed', failure: { code: 'PAYMENT_FAILED' } });
     });
 
-    it('201: sem resultado definitivo do gateway o pagamento fica "processing"', async () => {
+    it('201: PIX aguardando pagamento fica "processing", com o código PIX', async () => {
+      gateway.nextChargeStatus('pending');
+
+      const response = await api().post('/payments').send(validBody()).expect(201);
+
+      expect(response.body).toMatchObject({ status: 'processing', failure: null, gateway: { status: 'PROCESSING' } });
+      expect(response.body.gateway.pixCode).toEqual(expect.any(String));
+    });
+
+    it('aceita CPF com pontuação, grava só os dígitos e nunca devolve o CPF completo', async () => {
       const response = await api()
         .post('/payments')
-        .send(validBody({ simulatedOutcome: undefined }))
+        .send(validBody({ buyer: { name: 'Maria Silva', email: 'maria@example.com', document: '110.323.418-82' } }))
         .expect(201);
 
-      expect(response.body).toMatchObject({ status: 'processing', failure: null, gateway: { status: 'pending' } });
+      expect(response.body.buyer.document).toBe('***.323.418-**');
+      expect(JSON.stringify(response.body)).not.toContain('11032341882');
+      const stored = await testPrisma.payment.findUniqueOrThrow({ where: { id: response.body.id } });
+      expect(stored.buyerDocument).toBe('11032341882');
+      expect(stored.gatewayProvider).toBe('fake-gateway');
     });
 
     it('nunca expõe a chave de idempotência nem o hash da requisição', async () => {
@@ -198,8 +210,11 @@ describe('Payments API (integração)', () => {
           },
           'items',
         ],
+        ['sem CPF', { buyer: { name: 'Maria', email: 'm@example.com' } }, 'buyer.document'],
+        ['CPF com dígito errado', { buyer: { name: 'Maria', email: 'm@example.com', document: '11032341883' } }, 'buyer.document'],
+        ['CPF repetido', { buyer: { name: 'Maria', email: 'm@example.com', document: '11111111111' } }, 'buyer.document'],
         ['método não suportado', { paymentMethod: 'credit_card' }, 'paymentMethod'],
-        ['resultado simulado inválido', { simulatedOutcome: 'maybe' }, 'simulatedOutcome'],
+        ['campo de simulação (não existe nesta API)', { simulatedOutcome: 'approved' }, 'simulatedOutcome'],
         ['tentativa de enviar o preço', { amountInCents: 1 }, 'amountInCents'],
         [
           'preço dentro do item',
@@ -280,7 +295,7 @@ describe('Payments API (integração)', () => {
         const response = await api()
           .post('/payments')
           .set('Idempotency-Key', key)
-          .send(validBody({ simulatedOutcome: 'declined' }));
+          .send(validBody({ items: [{ productId: PRODUCTS.ebook.id, quantity: 1 }] }));
 
         expect(response.status).toBe(422);
         expect(response.body.code).toBe('IDEMPOTENCY_KEY_REUSED');
@@ -380,16 +395,16 @@ describe('Payments API (integração)', () => {
   // -------------------------------------------------------------------------
   describe('GET /payments', () => {
     async function seedPayments() {
-      const paid1 = await createPayment({ buyer: { name: 'Ana Souza', email: 'ana@example.com' } });
-      const paid2 = await createPayment({ buyer: { name: 'Ana Souza', email: 'ana@example.com' } });
-      const failed = await createPayment({
-        buyer: { name: 'Bruno Lima', email: 'bruno@example.com' },
-        simulatedOutcome: 'declined',
-      });
-      const processing = await createPayment({
-        buyer: { name: 'Carla Dias', email: 'carla@example.com' },
-        simulatedOutcome: undefined,
-      });
+      const paid1 = await createPayment({ buyer: { name: 'Ana Souza', email: 'ana@example.com', document: '11032341882' } });
+      const paid2 = await createPayment({ buyer: { name: 'Ana Souza', email: 'ana@example.com', document: '11032341882' } });
+      const failed = await createPayment(
+        { buyer: { name: 'Bruno Lima', email: 'bruno@example.com', document: '11032341882' } },
+        'declined',
+      );
+      const processing = await createPayment(
+        { buyer: { name: 'Carla Dias', email: 'carla@example.com', document: '11032341882' } },
+        'pending',
+      );
       // Datas controladas para testar os filtros por período.
       await testPrisma.payment.update({ where: { id: paid1.id }, data: { createdAt: new Date('2026-11-10T12:00:00Z') } });
       await testPrisma.payment.update({ where: { id: paid2.id }, data: { createdAt: new Date('2026-11-20T12:00:00Z') } });
@@ -493,7 +508,7 @@ describe('Payments API (integração)', () => {
       const response = await admin().post(`/payments/${id}/refund`).send({ reason: 'Cliente desistiu' }).expect(200);
 
       expect(response.body.status).toBe('refunded');
-      expect(response.body.gateway.status).toBe('refunded');
+      expect(response.body.gateway.status).toBe('REFUND_PROCESSING');
       expect(response.body.statusHistory.at(-1)).toMatchObject({
         from: 'paid',
         to: 'refunded',
@@ -501,6 +516,8 @@ describe('Payments API (integração)', () => {
       });
       expect(gateway.refundCharge).toHaveBeenCalledWith({
         gatewayTransactionId: `fake_${id}`,
+        amountInCents: EXPECTED_TOTAL,
+        currency: 'BRL',
         reason: 'Cliente desistiu',
       });
     });
@@ -513,9 +530,9 @@ describe('Payments API (integração)', () => {
 
     it.each([
       ['recusado', 'declined', 'failed'],
-      ['aguardando', undefined, 'processing'],
-    ])('422: pagamento %s não pode ser reembolsado', async (_case, simulatedOutcome, status) => {
-      const { id } = await createPayment({ simulatedOutcome });
+      ['aguardando', 'pending', 'processing'],
+    ] as const)('422: pagamento %s não pode ser reembolsado', async (_case, outcome, status) => {
+      const { id } = await createPayment({}, outcome);
 
       const response = await admin().post(`/payments/${id}/refund`).send({});
 
@@ -592,7 +609,13 @@ describe('Payments API (integração)', () => {
       const response = await api().get('/docs/json').expect(200);
 
       expect(Object.keys(response.body.paths)).toEqual(
-        expect.arrayContaining(['/payments', '/payments/{id}', '/payments/{id}/refund', '/products', '/health']),
+        expect.arrayContaining([
+          '/payments',
+          '/payments/{id}',
+          '/payments/{id}/refund',
+          '/products',
+          '/health',
+        ]),
       );
     });
 

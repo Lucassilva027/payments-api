@@ -6,10 +6,9 @@ import { PRODUCTS, resetDatabase, testPrisma } from '../../../../test/helpers/da
 import { FakeGateway } from '../../../../test/helpers/fake-gateway';
 
 const paymentBody = {
-  buyer: { name: 'Maria Silva', email: 'maria@example.com' },
+  buyer: { name: 'Maria Silva', email: 'maria@example.com', document: '11032341882' },
   items: [{ productId: PRODUCTS.ebook.id, quantity: 1 }],
   paymentMethod: 'pix',
-  simulatedOutcome: 'approved',
 };
 
 describe('Autenticação e autorização por API key (integração)', () => {

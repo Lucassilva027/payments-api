@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { isValidCpf, normalizeCpf } from '../../../shared/validation/cpf';
 
 /**
  * Schemas Zod dos pagamentos. Cada schema serve, ao mesmo tempo, para:
@@ -29,6 +30,18 @@ const buyerSchema = z.strictObject({
     .max(254)
     .transform((email) => email.toLowerCase())
     .meta({ example: 'maria.silva@example.com' }),
+  document: z
+    .string()
+    .trim()
+    .max(14)
+    .transform(normalizeCpf)
+    .refine(isValidCpf, 'CPF inválido.')
+    .meta({
+      description:
+        'CPF do comprador, com ou sem pontuação (exigido pela Pagsmile). Nas respostas aparece mascarado. ' +
+        'O exemplo é o CPF de teste do sandbox da Pagsmile.',
+      example: '11032341882',
+    }),
 });
 
 const orderItemSchema = z.strictObject({
@@ -46,27 +59,17 @@ export const createPaymentBodySchema = z
       .refine((items) => new Set(items.map((item) => item.productId)).size === items.length, {
         message: 'Cada produto deve aparecer uma única vez; use `quantity` para mais unidades.',
       }),
-    paymentMethod: z.enum(['pix']).meta({ description: 'O staging do Juntos Se Faz documenta apenas PIX.' }),
-    simulatedOutcome: z
-      .enum(['approved', 'declined', 'failed'])
-      .optional()
-      .meta({
-        description:
-          'Apenas ambiente de testes: força o resultado no staging do gateway. ' +
-          'Sem este campo o gateway responde "pending" e o pagamento fica em "processing".',
-        example: 'approved',
-      }),
+    paymentMethod: z.enum(['pix']).meta({ description: 'Método de pagamento. Esta loja aceita apenas PIX.' }),
   })
   .meta({
     description: 'Dados do pedido. Preço e total são calculados pelo servidor a partir do catálogo.',
     example: {
-      buyer: { name: 'Maria Silva', email: 'maria.silva@example.com' },
+      buyer: { name: 'Maria Silva', email: 'maria.silva@example.com', document: '11032341882' },
       items: [
         { productId: EXAMPLE_PRODUCT_ID, quantity: 1 },
         { productId: '6f1c2a10-0005-4a5e-9c1a-000000000005', quantity: 2 },
       ],
       paymentMethod: 'pix',
-      simulatedOutcome: 'approved',
     },
   });
 
@@ -145,6 +148,7 @@ const paymentSummarySchema = z.object({
   buyer: z.object({
     name: z.string().meta({ example: 'Maria Silva' }),
     email: z.string().meta({ example: 'maria.silva@example.com' }),
+    document: z.string().nullable().meta({ description: 'CPF mascarado', example: '***.323.418-**' }),
   }),
   failure: failureSchema,
   createdAt: z.iso.datetime().meta({ example: '2026-12-03T15:04:05.000Z' }),
@@ -162,12 +166,12 @@ export const paymentResponseSchema = paymentSummarySchema.extend({
     }),
   ),
   gateway: z.object({
-    provider: z.string().meta({ example: 'juntos-se-faz' }),
-    transactionId: z.string().nullable().meta({ example: 'payments_0123456789abcdef' }),
-    status: z.string().nullable().meta({ description: 'Status bruto devolvido pelo gateway', example: 'approved' }),
+    provider: z.string().meta({ example: 'pagsmile' }),
+    transactionId: z.string().nullable().meta({ example: '2026120317085200400' }),
+    status: z.string().nullable().meta({ description: 'Status original devolvido pelo gateway', example: 'PROCESSING' }),
     pixCode: z.string().nullable().meta({
-      description: 'Código PIX copia-e-cola. No staging é simulado e não pode ser pago.',
-      example: 'SIMULATED_PIX_NOT_PAYABLE_payments_0123456789abcdef',
+      description: 'Código PIX copia-e-cola gerado pelo gateway (no sandbox, não movimenta dinheiro).',
+      example: '00020126580014br.gov.bcb.pix0136…',
     }),
   }),
   statusHistory: z

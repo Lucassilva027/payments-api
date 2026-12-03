@@ -25,13 +25,12 @@ const EBOOK: Product = {
 const COURSE: Product = { ...EBOOK, id: 'a0000000-0000-4000-8000-000000000002', sku: 'COURSE', name: 'Curso', type: 'course', priceInCents: 19700 };
 
 const input: CreatePaymentBody = {
-  buyer: { name: 'Maria Silva', email: 'maria@example.com' },
+  buyer: { name: 'Maria Silva', email: 'maria@example.com', document: '11032341882' },
   items: [
     { productId: EBOOK.id, quantity: 2 },
     { productId: COURSE.id, quantity: 1 },
   ],
   paymentMethod: 'pix',
-  simulatedOutcome: 'approved',
 };
 
 function fakePayment(overrides: Partial<PaymentWithRelations> = {}): PaymentWithRelations {
@@ -43,6 +42,8 @@ function fakePayment(overrides: Partial<PaymentWithRelations> = {}): PaymentWith
     currency: 'BRL',
     buyerName: 'Maria Silva',
     buyerEmail: 'maria@example.com',
+    buyerDocument: '11032341882',
+    gatewayProvider: 'fake',
     idempotencyKey: null,
     requestHash: null,
     gatewayTransactionId: null,
@@ -70,8 +71,13 @@ function setup() {
   const products = { findActiveByIds: jest.fn().mockResolvedValue([EBOOK, COURSE]), listActive: jest.fn() };
   const gateway = {
     name: 'fake',
-    createCharge: jest.fn().mockResolvedValue({ gatewayTransactionId: 'gw-1', status: 'approved', pixCode: 'PIX' }),
-    refundCharge: jest.fn().mockResolvedValue({ gatewayTransactionId: 'gw-1', status: 'refunded' }),
+    createCharge: jest
+      .fn()
+      .mockResolvedValue({ gatewayTransactionId: 'gw-1', status: 'approved', rawStatus: 'SUCCESS', pixCode: 'PIX' }),
+    refundCharge: jest.fn().mockResolvedValue({ gatewayTransactionId: 'gw-1', rawStatus: 'REFUND_PROCESSING' }),
+    getCharge: jest
+      .fn()
+      .mockResolvedValue({ gatewayTransactionId: 'gw-1', status: 'approved', rawStatus: 'SUCCESS' }),
   };
   const logger = { info: jest.fn(), warn: jest.fn(), error: jest.fn() };
 
@@ -127,7 +133,12 @@ describe('PaymentService.createPayment', () => {
     ['failed', 'failed', 'PAYMENT_FAILED'],
   ])('resultado "%s" do gateway leva a "%s"', async (gatewayStatus, finalStatus, failureCode) => {
     const { service, payments, gateway } = setup();
-    gateway.createCharge.mockResolvedValueOnce({ gatewayTransactionId: 'gw-1', status: gatewayStatus, pixCode: null });
+    gateway.createCharge.mockResolvedValueOnce({
+      gatewayTransactionId: 'gw-1',
+      status: gatewayStatus,
+      rawStatus: gatewayStatus.toUpperCase(),
+      pixCode: null,
+    });
 
     await service.createPayment(input);
 
@@ -136,21 +147,30 @@ describe('PaymentService.createPayment', () => {
       'processing',
       finalStatus,
       expect.objectContaining({
-        data: expect.objectContaining({ gatewayTransactionId: 'gw-1', gatewayStatus, ...(failureCode && { failureCode }) }),
+        data: expect.objectContaining({
+          gatewayTransactionId: 'gw-1',
+          gatewayStatus: gatewayStatus.toUpperCase(),
+          ...(failureCode && { failureCode }),
+        }),
       }),
     );
   });
 
   it('resultado "pending" mantém o pagamento em processing, só gravando os dados do gateway', async () => {
     const { service, payments, gateway } = setup();
-    gateway.createCharge.mockResolvedValueOnce({ gatewayTransactionId: 'gw-1', status: 'pending', pixCode: 'PIX' });
+    gateway.createCharge.mockResolvedValueOnce({
+      gatewayTransactionId: 'gw-1',
+      status: 'pending',
+      rawStatus: 'PROCESSING',
+      pixCode: 'PIX',
+    });
 
     await service.createPayment(input);
 
     expect(payments.transition).toHaveBeenCalledTimes(1); // só pending -> processing
     expect(payments.update).toHaveBeenCalledWith('p-1', {
       gatewayTransactionId: 'gw-1',
-      gatewayStatus: 'pending',
+      gatewayStatus: 'PROCESSING',
       pixCode: 'PIX',
     });
   });
@@ -273,7 +293,12 @@ describe('PaymentService.refundPayment', () => {
 
     await service.refundPayment('p-1', 'motivo');
 
-    expect(gateway.refundCharge).toHaveBeenCalledWith({ gatewayTransactionId: 'gw-1', reason: 'motivo' });
+    expect(gateway.refundCharge).toHaveBeenCalledWith({
+      gatewayTransactionId: 'gw-1',
+      amountInCents: 27680,
+      currency: 'BRL',
+      reason: 'motivo',
+    });
     expect(payments.transition).toHaveBeenCalledWith('p-1', 'paid', 'refunded', expect.any(Object));
     expect(gateway.refundCharge.mock.invocationCallOrder[0]!).toBeLessThan(payments.transition.mock.invocationCallOrder[0]!);
   });
@@ -335,7 +360,7 @@ describe('helpers', () => {
   });
 
   it('hashRequest muda quando qualquer valor muda', () => {
-    expect(hashRequest(input)).not.toBe(hashRequest({ ...input, simulatedOutcome: 'declined' }));
+    expect(hashRequest(input)).not.toBe(hashRequest({ ...input, paymentMethod: 'pix', items: [{ productId: EBOOK.id, quantity: 3 }] }));
     expect(hashRequest(input)).toMatch(/^[0-9a-f]{64}$/);
   });
 

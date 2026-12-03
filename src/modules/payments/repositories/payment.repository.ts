@@ -23,6 +23,8 @@ export interface CreatePendingPaymentData {
   currency: string;
   buyerName: string;
   buyerEmail: string;
+  buyerDocument: string;
+  gatewayProvider: string;
   idempotencyKey?: string;
   requestHash?: string;
   items: NewPaymentItem[];

@@ -10,6 +10,8 @@ process.env.DATABASE_URL = testDatabaseUrl();
 process.env.API_KEY = 'test-client-api-key-0123456789abcdef';
 process.env.ADMIN_API_KEY = 'test-admin-api-key-0123456789abcdef';
 
-// Os testes nunca chamam o staging: o gateway é sempre mockado.
-process.env.JUNTOS_SE_FAZ_BASE_URL = 'https://gateway.test.invalid/api/v1';
-process.env.JUNTOS_SE_FAZ_TOKEN = 'test-token-never-sent';
+// Os testes nunca chamam um gateway real: ele é sempre substituído por um falso.
+// Mesmo assim, as variáveis precisam existir para o env.ts validar a configuração.
+process.env.PAGSMILE_BASE_URL = 'https://pagsmile.test.invalid';
+process.env.PAGSMILE_APP_ID = 'test-app-id-never-sent';
+process.env.PAGSMILE_SECURITY_KEY = 'test-security-key-never-sent';

@@ -441,6 +441,7 @@ Copie `.env.example` para `.env`. O `.env` está no `.gitignore` e **nunca** dev
 | `ADMIN_API_KEY`          | **sim**     | —                                               | Chave do papel `admin`, diferente da `API_KEY`                  |
 | `RATE_LIMIT_MAX`         | não         | `100`                                           | Requisições por minuto, por IP, nas rotas de negócio            |
 | `TRUST_PROXY`            | não         | `false`                                         | Proxies confiáveis para o IP do cliente: `false` localmente; atrás de proxy, a lista de faixas dos proxies (ver `render.yaml`). Evite `true` (IP forjável) |
+| `CLIENT_IP_HEADER`       | não         | —                                               | Header com o IP real posto por um proxy que sobrescreve o valor do cliente (no Render: `cf-connecting-ip`); tem prioridade no limite de requisições |
 | `GATEWAY_TIMEOUT_MS`     | não         | `8000`                                          | Timeout das chamadas ao gateway (máx. 60000)                    |
 | `PAGSMILE_BASE_URL`      | não         | `https://gateway-test.pagsmile.com`             | URL do gateway Pagsmile (sandbox)                               |
 | `PAGSMILE_APP_ID`        | **sim**     | —                                               | App ID (o `.env.example` traz o de sandbox público)             |
@@ -514,7 +515,7 @@ npm run test:integration        # só integração
 npm run test:coverage           # com relatório de cobertura em coverage/
 ```
 
-**289 testes**, com cerca de **97% de cobertura de linhas**:
+**292 testes**, com cerca de **97% de cobertura de linhas**:
 
 | Suíte                              | Tipo       | Cobre                                                                                         |
 |------------------------------------|------------|-----------------------------------------------------------------------------------------------|
@@ -526,7 +527,7 @@ npm run test:coverage           # com relatório de cobertura em coverage/
 | `api-key-auth.*.test.ts`           | ambos      | Autenticação (401), autorização por papel (403), rotas públicas, documentação da segurança    |
 | `pagsmile-webhook.int.test.ts`     | integração | Webhook: aplicação de cada status, fluxo `paid → refunded`, reenvio e entregas simultâneas (idempotência), assinatura ausente/inválida/expirada, corpo adulterado, outro app, webhook não configurado |
 | `pagsmile-signature.test.ts`       | unidade    | Geração e verificação da assinatura HMAC: formato, corpo alterado, JSON reformatado, outra chave, replay |
-| `rate-limit.int.test.ts`           | integração | Limite por IP: 429 no formato padrão com `Retry-After`, chaves inválidas contam, health e docs livres; atrás de proxy, `X-Forwarded-For` forjado não contorna o limite |
+| `rate-limit.int.test.ts`           | integração | Limite por IP: 429 no formato padrão com `Retry-After`, chaves inválidas contam, health e docs livres; atrás de proxy, IP forjado não contorna o limite e cada cliente real tem o seu |
 | `payment.examples.test.ts`         | unidade    | Os exemplos exibidos no Swagger respeitam os schemas e a máquina de estados (a documentação não diverge do código) |
 | `env.test.ts`, `cpf.test.ts`, `health.routes.test.ts` | unidade | Configuração (obrigatórias, padrões, variáveis vazias, valores nunca na mensagem de erro), validação e máscara de CPF, health check |
 
@@ -547,7 +548,7 @@ Garantias da infraestrutura de testes:
 - **Credenciais apenas em variáveis de ambiente.** As credenciais do gateway só existem no header `Authorization` das chamadas ao gateway. Os logs mascaram `authorization`, `x-api-key` e `cookie`, e erros do gateway chegam ao cliente com mensagem genérica.
 - **Dados pessoais (LGPD):** do comprador, apenas nome, e-mail e CPF (este exigido pela Pagsmile). O CPF é validado, gravado só com dígitos, **devolvido sempre mascarado** (`***.323.418-**`) e nunca escrito em logs; o `buyer_id` enviado ao gateway é um hash do e-mail. Nenhum dado de cartão é coletado.
 - **Webhooks autenticados por assinatura:** HMAC-SHA256 do corpo bruto com comparação em tempo constante, tolerância de 5 minutos contra replay e verificação do `app_id`, antes de qualquer validação ou efeito.
-- **Limite de requisições** por IP nas rotas de negócio (`RATE_LIMIT_MAX`, padrão 100/min), com resposta `429 RATE_LIMITED` e `Retry-After`. Conta também as tentativas com API key inválida, o que limita a força bruta de chaves. `/health` e `/docs` ficam de fora. Atrás do Render, o IP do cliente vem do `X-Forwarded-For` lido da direita para a esquerda, confiando só nas faixas da rede interna e da Cloudflare (`TRUST_PROXY`): um `X-Forwarded-For` forjado pelo cliente não cria um limite novo (há teste para isso).
+- **Limite de requisições** por IP nas rotas de negócio (`RATE_LIMIT_MAX`, padrão 100/min), com resposta `429 RATE_LIMITED` e `Retry-After`. Conta também as tentativas com API key inválida, o que limita a força bruta de chaves. `/health` e `/docs` ficam de fora. Atrás do Render, o IP do cliente vem do header `CF-Connecting-IP` (`CLIENT_IP_HEADER`), que a Cloudflare preenche com o IP de quem se conectou e sobrescreve se o cliente o enviar; o `X-Forwarded-For` não é usado para isso, porque o proxy do Render repassa o valor enviado pelo cliente. Assim, IP forjado não cria um limite novo e cada cliente real tem o seu (coberto por testes).
 - **Cabeçalhos de segurança** via helmet, CORS fechado, limite de 64 KB no corpo.
 - **Container:** a imagem final roda como usuário sem privilégios (`node`), sem CLI do Prisma, TypeScript ou dependências de desenvolvimento. O Postgres é publicado apenas em `127.0.0.1`.
 - **Integridade no banco:** `CHECK` constraints, `ENUM`s, `UNIQUE` na chave de idempotência e chaves estrangeiras.
@@ -585,7 +586,7 @@ Garantias da infraestrutura de testes:
 **Como o código foi revisado, validado e testado:**
 
 - O desenvolvimento seguiu etapas incrementais. Ao fim de cada etapa, a IA apresentou os arquivos, as decisões técnicas e as mensagens de commit propostas, e **cada commit só foi feito após a minha aprovação explícita**, por isso o histórico tem commits pequenos e coerentes.
-- Validação automatizada em cada etapa: checagem de tipos (`tsc` em modo estrito), a suíte de testes (289 testes, incluindo todos os cenários de erro exigidos), CI no GitHub Actions e a verificação de que cada commit compila isoladamente.
+- Validação automatizada em cada etapa: checagem de tipos (`tsc` em modo estrito), a suíte de testes (292 testes, incluindo todos os cenários de erro exigidos), CI no GitHub Actions e a verificação de que cada commit compila isoladamente.
 - Validação manual: roteiros de requisições contra o banco real, subida completa via `docker compose` a partir de um clone limpo, e **teste ponta a ponta da API contra o sandbox real da Pagsmile** (criação da cobrança PIX, consulta, recusa de simulação e de reembolso indevido), conferindo que credenciais e dados pessoais não aparecem nos logs.
 - Os testes revelaram problemas reais que foram corrigidos antes de cada commit (detalhados no histórico do Git e na tabela acima).
 

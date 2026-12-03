@@ -1,21 +1,45 @@
 /**
+ * Dois projetos de teste:
+ * - unit: rápidos, sem banco nem rede (gateway e repositórios são mocks);
+ * - integration: sobem o app completo com Postgres real (banco *_test) e
+ *   gateway falso, e exercitam os endpoints via supertest.
+ *
  * Alguns pacotes usados pelo @fastify/swagger-ui (via @fastify/static) são
  * publicados apenas como ESM. O Jest (no Node 22) não carrega ESM via require,
  * então esses pacotes são transpilados para CommonJS pelo ts-jest.
  */
 const esmOnlyPackages = ['content-disposition'];
 
-/** @type {import('jest').Config} */
-module.exports = {
+const base = {
   testEnvironment: 'node',
   roots: ['<rootDir>/src'],
-  testMatch: ['**/*.test.ts'],
   setupFiles: ['<rootDir>/test/setup-env.js'],
   transform: {
-    '^.+\\.ts$': 'ts-jest',
-    '[\\\\/]node_modules[\\\\/].+\\.js$': ['ts-jest', { tsconfig: { allowJs: true, module: 'CommonJS', moduleResolution: 'Node10' } }],
+    [String.raw`^.+\.ts$`]: 'ts-jest',
+    [String.raw`[\\/]node_modules[\\/].+\.js$`]: [
+      'ts-jest',
+      { tsconfig: { allowJs: true, module: 'CommonJS', moduleResolution: 'Node10' } },
+    ],
   },
   transformIgnorePatterns: [`node_modules/(?!(${esmOnlyPackages.join('|')})/)`],
   clearMocks: true,
+};
+
+/** @type {import('jest').Config} */
+module.exports = {
+  projects: [
+    {
+      ...base,
+      displayName: 'unit',
+      testMatch: ['**/*.test.ts'],
+      testPathIgnorePatterns: [String.raw`\.int\.test\.ts$`],
+    },
+    {
+      ...base,
+      displayName: 'integration',
+      testMatch: ['**/*.int.test.ts'],
+      globalSetup: '<rootDir>/test/global-setup.js',
+    },
+  ],
   collectCoverageFrom: ['src/**/*.ts', '!src/server.ts', '!src/**/tests/**'],
 };

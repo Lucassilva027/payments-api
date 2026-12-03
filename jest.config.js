@@ -4,11 +4,11 @@
  * - integration: sobem o app completo com Postgres real (banco *_test) e
  *   gateway falso, e exercitam os endpoints via supertest.
  *
- * Alguns pacotes usados pelo @fastify/swagger-ui (via @fastify/static) são
+ * Alguns pacotes (usados pelo @fastify/swagger-ui e pelo app.inject do Fastify) são
  * publicados apenas como ESM. O Jest (no Node 22) não carrega ESM via require,
  * então esses pacotes são transpilados para CommonJS pelo ts-jest.
  */
-const esmOnlyPackages = ['content-disposition'];
+const esmOnlyPackages = ['content-disposition', 'cookie'];
 
 const base = {
   testEnvironment: 'node',

@@ -64,3 +64,67 @@ describe('Limite de requisições por IP (integração)', () => {
     }
   });
 });
+
+describe('Limite de requisições atrás de proxy (IP do cliente via X-Forwarded-For)', () => {
+  const RENDER_BALANCER = '10.0.0.5';
+  const CLOUDFLARE_EDGE = '173.245.48.10';
+  const TRUSTED_PROXIES = 'uniquelocal,173.245.48.0/20';
+
+  async function appTrusting(trustProxy: boolean | string) {
+    const app = await buildApp(
+      { prisma: testPrisma, gateway: new FakeGateway() },
+      { logger: false, trustProxy, rateLimit: { max: 2, timeWindowMs: 60_000 } },
+    );
+    await app.ready();
+    return app;
+  }
+
+  /** Requisição como chega no Render: cliente -> Cloudflare -> balanceador -> API. */
+  function viaProxies(app: App, realClient: string, forgedByClient?: string) {
+    const forwardedFor = [forgedByClient, realClient, CLOUDFLARE_EDGE].filter(Boolean).join(', ');
+    return app.inject({
+      method: 'GET',
+      url: '/products',
+      remoteAddress: RENDER_BALANCER,
+      headers: { 'x-api-key': CLIENT_API_KEY, 'x-forwarded-for': forwardedFor },
+    });
+  }
+
+  afterAll(async () => {
+    await testPrisma.$disconnect();
+  });
+
+  it('com a lista de proxies, X-Forwarded-For forjado não cria um limite novo', async () => {
+    const app = await appTrusting(TRUSTED_PROXIES);
+
+    const statuses = [];
+    for (const forged of ['1.1.1.1', '2.2.2.2', '3.3.3.3']) {
+      statuses.push((await viaProxies(app, '203.0.113.7', forged)).statusCode);
+    }
+
+    expect(statuses).toEqual([200, 200, 429]);
+    await app.close();
+  });
+
+  it('com a lista de proxies, cada cliente real tem o seu próprio limite', async () => {
+    const app = await appTrusting(TRUSTED_PROXIES);
+
+    await viaProxies(app, '203.0.113.7');
+    await viaProxies(app, '203.0.113.7');
+    expect((await viaProxies(app, '203.0.113.7')).statusCode).toBe(429);
+    expect((await viaProxies(app, '198.51.100.9')).statusCode).toBe(200);
+    await app.close();
+  });
+
+  it('por que não usar TRUST_PROXY=true: o cliente forja um IP novo e contorna o limite', async () => {
+    const app = await appTrusting(true);
+
+    const statuses = [];
+    for (const forged of ['1.1.1.1', '2.2.2.2', '3.3.3.3']) {
+      statuses.push((await viaProxies(app, '203.0.113.7', forged)).statusCode);
+    }
+
+    expect(statuses).toEqual([200, 200, 200]);
+    await app.close();
+  });
+});

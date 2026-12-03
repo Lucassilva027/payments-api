@@ -53,6 +53,15 @@ describe('parseEnv', () => {
     expect(errorOf({ ...valid, DATABASE_URL: 'mysql://u:p@h/db' })).toMatch(/DATABASE_URL/);
   });
 
+  it.each([
+    [undefined, false],
+    ['false', false],
+    ['true', true],
+    ['uniquelocal,173.245.48.0/20', 'uniquelocal,173.245.48.0/20'],
+  ])('TRUST_PROXY=%s vira %s', (value, expected) => {
+    expect(parseEnv({ ...valid, TRUST_PROXY: value }).TRUST_PROXY).toEqual(expected);
+  });
+
   it('a mensagem de erro cita o nome das variáveis, nunca os valores', () => {
     const message = errorOf({ ...valid, API_KEY: 'valor-secreto-curto', PAGSMILE_BASE_URL: 'nao-e-url' });
 

@@ -1,0 +1,12 @@
+// Schema do banco de dados (PostgreSQL).
+// Documentação: https://www.prisma.io/docs/orm/prisma-schema
+
+generator client {
+  provider      = "prisma-client-js"
+  binaryTargets = ["native", "linux-musl-openssl-3.0.x"]
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}

@@ -1,0 +1,94 @@
+import Fastify, { type FastifyServerOptions } from 'fastify';
+import cors from '@fastify/cors';
+import helmet from '@fastify/helmet';
+import swagger from '@fastify/swagger';
+import swaggerUi from '@fastify/swagger-ui';
+import type { PrismaClient } from '@prisma/client';
+import {
+  jsonSchemaTransform,
+  serializerCompiler,
+  validatorCompiler,
+  type ZodTypeProvider,
+} from 'fastify-type-provider-zod';
+import { env } from './config/env';
+import { healthRoutes } from './modules/health/health.routes';
+
+/**
+ * Dependências externas do app. Recebê-las por parâmetro (em vez de importar
+ * direto) permite que os testes troquem banco e gateway por versões controladas.
+ */
+export interface AppDependencies {
+  prisma: PrismaClient;
+}
+
+export interface BuildAppOptions {
+  logger?: FastifyServerOptions['logger'];
+}
+
+function defaultLogger(): FastifyServerOptions['logger'] {
+  return {
+    level: env.LOG_LEVEL,
+    // Defesa em profundidade: mesmo que algum log inclua headers,
+    // credenciais nunca são escritas.
+    redact: {
+      paths: ['req.headers.authorization', 'req.headers["x-api-key"]', 'req.headers.cookie'],
+      censor: '[REDACTED]',
+    },
+    ...(env.NODE_ENV === 'development' && {
+      transport: { target: 'pino-pretty', options: { translateTime: 'SYS:standard' } },
+    }),
+  };
+}
+
+export async function buildApp(deps: AppDependencies, options: BuildAppOptions = {}) {
+  const app = Fastify({
+    logger: options.logger ?? defaultLogger(),
+    // Rejeita corpos grandes cedo: nenhum pedido legítimo passa de alguns KB.
+    bodyLimit: 64 * 1024,
+  }).withTypeProvider<ZodTypeProvider>();
+
+  app.setValidatorCompiler(validatorCompiler);
+  app.setSerializerCompiler(serializerCompiler);
+
+  await app.register(helmet, {
+    contentSecurityPolicy: {
+      // A API roda em HTTP localmente; forçar HTTPS quebraria o Swagger UI.
+      directives: { upgradeInsecureRequests: null },
+    },
+  });
+  await app.register(cors, { origin: false });
+
+  await app.register(swagger, {
+    openapi: {
+      openapi: '3.0.3',
+      info: {
+        title: 'Payments API — Loja de produtos digitais',
+        description:
+          'API para criar e consultar pagamentos de produtos digitais (e-books, cursos e templates), ' +
+          'integrada ao gateway Juntos Se Faz em ambiente de staging.',
+        version: '1.0.0',
+      },
+      servers: [{ url: `http://localhost:${env.PORT}`, description: 'Ambiente local' }],
+      tags: [{ name: 'Health', description: 'Disponibilidade da API' }],
+    },
+    transform: jsonSchemaTransform,
+  });
+
+  await app.register(swaggerUi, {
+    routePrefix: '/docs',
+    staticCSP: true,
+    // A API roda em HTTP localmente; o CSP padrão do swagger-ui forçaria HTTPS.
+    transformStaticCSP: (header) => header.replace(/\s*upgrade-insecure-requests;?/, ''),
+    uiConfig: { docExpansion: 'list', deepLinking: true },
+  });
+
+  await app.register(healthRoutes, {
+    checkDatabase: async () => {
+      await deps.prisma.$queryRaw`SELECT 1`;
+    },
+  });
+
+  return app;
+}
+
+export type App = Awaited<ReturnType<typeof buildApp>>;

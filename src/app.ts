@@ -168,7 +168,10 @@ export async function buildApp(deps: AppDependencies, options: BuildAppOptions =
 
   await app.register(async (protectedScope) => {
     // O limite vem antes da autenticação: tentativas com chave inválida também contam.
-    await registerRateLimit(protectedScope, options.rateLimit ?? { max: env.RATE_LIMIT_MAX, timeWindowMs: 60_000 });
+    await registerRateLimit(
+      protectedScope,
+      options.rateLimit ?? { max: env.RATE_LIMIT_MAX, timeWindowMs: 60_000, clientIpHeader: env.CLIENT_IP_HEADER },
+    );
     protectWithApiKey(protectedScope, [
       { key: env.API_KEY, role: 'client' },
       { key: env.ADMIN_API_KEY, role: 'admin' },

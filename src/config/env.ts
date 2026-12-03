@@ -28,6 +28,10 @@ const envSchema = z.object({
   // Quais proxies na frente da API são confiáveis para definir o IP do cliente
   // (usado pelo limite de requisições). Ver parseTrustProxy.
   TRUST_PROXY: z.string().trim().default('false').transform(parseTrustProxy),
+  // Header com o IP real do cliente posto por um proxy que sobrescreve o valor do
+  // cliente (ex.: cf-connecting-ip, da Cloudflare). Tem prioridade sobre TRUST_PROXY
+  // no limite de requisições. Vazio: não usa.
+  CLIENT_IP_HEADER: z.string().trim().toLowerCase().regex(/^[a-z0-9-]+$/).optional(),
 
   // Gateway de pagamento Pagsmile (sandbox)
   PAGSMILE_BASE_URL: z.url({ protocol: /^https?$/ }).default('https://gateway-test.pagsmile.com'),

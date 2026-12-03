@@ -1,5 +1,6 @@
 import { config as loadDotenv } from 'dotenv';
 import { z } from 'zod';
+import { parseTrustProxy } from './trust-proxy';
 
 // Carrega o .env (se existir) sem sobrescrever variáveis já definidas no ambiente.
 loadDotenv({ quiet: true });
@@ -24,9 +25,9 @@ const envSchema = z.object({
 
   // Limite de requisições por IP nas rotas de negócio (janela de 1 minuto).
   RATE_LIMIT_MAX: z.coerce.number().int().positive().default(100),
-  // true quando a API roda atrás de um proxy reverso (ex.: Render): o IP do
-  // cliente passa a vir do X-Forwarded-For. Localmente deve ficar false.
-  TRUST_PROXY: z.stringbool().default(false),
+  // Quais proxies na frente da API são confiáveis para definir o IP do cliente
+  // (usado pelo limite de requisições). Ver parseTrustProxy.
+  TRUST_PROXY: z.string().trim().default('false').transform(parseTrustProxy),
 
   // Gateway de pagamento Pagsmile (sandbox)
   PAGSMILE_BASE_URL: z.url({ protocol: /^https?$/ }).default('https://gateway-test.pagsmile.com'),

@@ -41,6 +41,8 @@ export interface BuildAppOptions {
   logger?: FastifyServerOptions['logger'];
   /** Sobrescreve o limite de requisições (padrão: RATE_LIMIT_MAX por minuto). */
   rateLimit?: RateLimitOptions;
+  /** Sobrescreve TRUST_PROXY (proxies confiáveis para definir o IP do cliente). */
+  trustProxy?: boolean | string;
   /** Sobrescreve PAGSMILE_WEBHOOK_SECRET; null desativa o recebimento de webhooks. */
   webhookSecret?: string | null;
 }
@@ -65,7 +67,7 @@ export async function buildApp(deps: AppDependencies, options: BuildAppOptions =
     logger: options.logger ?? defaultLogger(),
     // Rejeita corpos grandes cedo: nenhum pedido legítimo passa de alguns KB.
     bodyLimit: 64 * 1024,
-    trustProxy: env.TRUST_PROXY,
+    trustProxy: options.trustProxy ?? env.TRUST_PROXY,
   }).withTypeProvider<ZodTypeProvider>();
 
   app.setValidatorCompiler(validatorCompiler);

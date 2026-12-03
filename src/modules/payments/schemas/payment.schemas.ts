@@ -82,11 +82,13 @@ export const createPaymentHeadersSchema = z.looseObject({
     .max(255)
     .regex(/^[\x21-\x7E]+$/, 'Use apenas caracteres ASCII visíveis, sem espaços.')
     .optional()
+    // Sem `example` de propósito: o Swagger pré-preencheria o campo e todo
+    // "Try it out" reutilizaria a mesma chave (outro corpo daria 422).
     .meta({
       description:
         'Opcional, recomendado. Reenviar a mesma chave com o mesmo corpo devolve o pagamento já criado ' +
-        '(HTTP 200 + header Idempotent-Replayed) em vez de cobrar de novo. Gere um UUID por tentativa de compra.',
-      example: 'c0a8012e-5b7d-4f3a-9d2e-8f1b2c3d4e5f',
+        '(HTTP 200 + header Idempotent-Replayed) em vez de cobrar de novo. Gere um valor único (ex.: um UUID) ' +
+        'por tentativa de compra, como c0a8012e-5b7d-4f3a-9d2e-8f1b2c3d4e5f.',
     }),
 });
 

@@ -1,5 +1,7 @@
 # Payments API — Loja de produtos digitais
 
+[![CI](https://github.com/Lucassilva027/payments-api/actions/workflows/ci.yml/badge.svg)](https://github.com/Lucassilva027/payments-api/actions/workflows/ci.yml)
+
 API back-end para **criar, consultar e reembolsar pagamentos** de uma loja de produtos digitais (e-books, cursos e templates), integrada ao gateway **Juntos Se Faz** em ambiente de **staging**.
 
 Desenvolvida como solução do desafio técnico para a vaga de Desenvolvedor Back-end Júnior. O objetivo é demonstrar uma API simples, funcional, segura e bem documentada, com:
@@ -425,6 +427,8 @@ Garantias da infraestrutura de testes:
 - **O gateway real nunca é chamado.** Os testes de integração injetam um `FakeGateway` no app, e o token configurado nos testes é falso.
 - **Banco isolado.** Os testes usam `TEST_DATABASE_URL` (padrão `payments_test`, criado e migrado automaticamente), nunca o `DATABASE_URL` de desenvolvimento. Os testes **se recusam a rodar** em um banco cujo nome não termine em `_test`.
 - Os arquivos rodam em série (`maxWorkers: 1`), porque cada teste limpa o banco compartilhado.
+
+**Integração contínua:** a cada push e pull request na `main`, o GitHub Actions ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) roda typecheck, a suíte completa contra um Postgres 17 de serviço, o build e o build da imagem Docker de produção.
 
 ---
 

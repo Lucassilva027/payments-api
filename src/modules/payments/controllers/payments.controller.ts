@@ -36,7 +36,7 @@ export const paymentsRoutes: FastifyPluginAsyncZod<PaymentsRoutesOptions> = asyn
         description:
           'Calcula o total a partir do catálogo, registra o pagamento, cria a cobrança PIX no gateway (sandbox) ' +
           'e devolve o resultado com o código PIX copia-e-cola. Na Pagsmile o PIX nasce aguardando pagamento ' +
-          '(`status: "processing"`). Uma recusa do gateway ' +
+          '(`status: "processing"`); use `POST /payments/{id}/sync` para atualizar. Uma recusa do gateway ' +
           '(ex.: CPF rejeitado) **não** é erro HTTP: o pagamento é criado (201) com `status: "failed"` e ' +
           '`failure.code: "PAYMENT_DECLINED"`.',
         headers: createPaymentHeadersSchema,
@@ -135,4 +135,28 @@ export const paymentsRoutes: FastifyPluginAsyncZod<PaymentsRoutesOptions> = asyn
     async (request) => present(await paymentService.refundPayment(request.params.id, request.body?.reason)),
   );
 
+  app.post(
+    '/payments/:id/sync',
+    {
+      schema: {
+        tags: ['Payments'],
+        summary: 'Sincroniza o status de um pagamento com o gateway (conciliação)',
+        description:
+          'Consulta o gateway e atualiza um pagamento em `processing`: PIX aguardando pagamento ou resultado ' +
+          'incerto após timeout. Pago → `paid`; recusado, cancelado ou expirado → `failed`; ainda aguardando → ' +
+          'continua `processing`; cobrança inexistente no gateway → `failed` (`GATEWAY_CHARGE_NOT_FOUND`). ' +
+          'Pagamentos em outros status são devolvidos sem consultar o gateway.',
+        params: paymentIdParamsSchema,
+        response: {
+          200: paymentResponseSchema.describe('Pagamento após a sincronização'),
+          ...authErrorResponses,
+          400: errorResponse('ID não é um UUID válido (VALIDATION_ERROR)'),
+          404: errorResponse('Pagamento não encontrado (NOT_FOUND)'),
+          409: errorResponse('Status alterado por outra operação simultânea (PAYMENT_STATUS_CHANGED)'),
+          ...gatewayErrorResponses,
+        },
+      },
+    },
+    async (request) => present(await paymentService.syncPayment(request.params.id)),
+  );
 };

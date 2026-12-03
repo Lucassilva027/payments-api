@@ -7,7 +7,7 @@ import {
   GatewayTimeoutError,
   PaymentGatewayError,
 } from '../gateways/gateway.errors';
-import type { CreateChargeResult, PaymentGateway } from '../gateways/payment-gateway';
+import type { CreateChargeResult, GetChargeResult, PaymentGateway } from '../gateways/payment-gateway';
 import {
   isUniqueViolation,
   type NewPaymentItem,
@@ -57,7 +57,7 @@ export class PaymentService {
    * 3. Grava o pagamento como `pending` (com itens e histórico).
    * 4. Passa para `processing` e envia a cobrança ao gateway.
    * 5. Aplica o resultado: approved -> paid; declined/failed -> failed;
-   *    pending -> continua processing (PIX aguardando pagamento).
+   *    pending -> continua processing (até o PIX ser pago; ver syncPayment).
    * 6. Falha de integração: grava o motivo e devolve o erro (502/503/504)
    *    com o ID do pagamento em `details`.
    */
@@ -150,6 +150,46 @@ export class PaymentService {
   }
 
   /**
+   * Conciliação: consulta o gateway e atualiza um pagamento que está
+   * `processing` (PIX aguardando pagamento, ou resultado incerto após timeout).
+   * - approved -> paid; declined/failed -> failed; pending -> continua processing;
+   * - cobrança inexistente no gateway (a criação nunca chegou lá) -> failed.
+   * Pagamentos em outros status são devolvidos sem consultar o gateway.
+   */
+  async syncPayment(id: string): Promise<PaymentWithRelations> {
+    const payment = await this.getPayment(id);
+
+    if (payment.status !== 'processing') {
+      return payment;
+    }
+
+    let charge: GetChargeResult | null;
+    try {
+      charge = await this.gateway.getCharge({ reference: payment.id, gatewayTransactionId: payment.gatewayTransactionId });
+    } catch (error) {
+      if (error instanceof PaymentGatewayError) throw error.withDetails({ paymentId: id });
+      throw error;
+    }
+
+    if (!charge) {
+      return this.payments.transition(id, 'processing', 'failed', {
+        reason: 'Sincronização: a cobrança não existe no gateway',
+        data: {
+          failureCode: 'GATEWAY_CHARGE_NOT_FOUND',
+          failureMessage: 'A cobrança não chegou a ser criada no gateway.',
+        },
+      });
+    }
+
+    const synced = await this.applyGatewayStatus(id, charge, {
+      gatewayTransactionId: charge.gatewayTransactionId,
+      gatewayStatus: charge.rawStatus,
+    });
+    this.logger.info({ paymentId: id, status: synced.status }, 'pagamento sincronizado com o gateway');
+    return synced;
+  }
+
+  /**
    * Reembolso: só pagamentos `paid`. Primeiro o gateway aceita o reembolso;
    * só então gravamos `refunded`. Se o gateway falhar, o pagamento continua `paid`.
    */
@@ -226,7 +266,8 @@ export class PaymentService {
   }
 
   /**
-   * Aplica o status normalizado do gateway a um pagamento em `processing`.
+   * Aplica o status normalizado do gateway a um pagamento em `processing`
+   * (usado na criação e na sincronização).
    */
   private async applyGatewayStatus(
     paymentId: string,
@@ -262,8 +303,8 @@ export class PaymentService {
 
   /**
    * Timeout ou resposta ilegível: a cobrança PODE ter sido criada no gateway,
-   * então o resultado é incerto e o pagamento continua `processing`, aguardando
-   * conciliação. Nos demais erros o gateway
+   * então o resultado é incerto e o pagamento continua `processing` (pode ser
+   * conciliado depois com POST /payments/:id/sync). Nos demais erros o gateway
    * claramente não processou a cobrança: o pagamento vai para `failed`.
    */
   private async recordIntegrationFailure(paymentId: string, error: PaymentGatewayError): Promise<void> {

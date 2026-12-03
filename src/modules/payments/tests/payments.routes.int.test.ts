@@ -586,6 +586,88 @@ describe('Payments API (integração)', () => {
   });
 
   // -------------------------------------------------------------------------
+  describe('POST /payments/:id/sync', () => {
+    async function createProcessing() {
+      return createPayment({}, 'pending');
+    }
+
+    it('PIX pago no gateway: processing -> paid', async () => {
+      const { id } = await createProcessing();
+
+      const response = await api().post(`/payments/${id}/sync`).expect(200);
+
+      expect(response.body).toMatchObject({ status: 'paid', gateway: { status: 'SUCCESS' }, failure: null });
+      expect(response.body.statusHistory.at(-1)).toMatchObject({ from: 'processing', to: 'paid' });
+      expect(gateway.getCharge).toHaveBeenCalledWith({ reference: id, gatewayTransactionId: `fake_${id}` });
+    });
+
+    it.each([
+      ['declined', 'REFUSED', 'PAYMENT_DECLINED'],
+      ['failed', 'EXPIRED', 'PAYMENT_FAILED'],
+    ] as const)('cobrança %s no gateway: processing -> failed', async (status, rawStatus, failureCode) => {
+      const { id } = await createProcessing();
+      gateway.getCharge.mockResolvedValueOnce({ gatewayTransactionId: `fake_${id}`, status, rawStatus });
+
+      const response = await api().post(`/payments/${id}/sync`).expect(200);
+
+      expect(response.body).toMatchObject({ status: 'failed', failure: { code: failureCode } });
+    });
+
+    it('PIX ainda não pago: continua processing', async () => {
+      const { id } = await createProcessing();
+      gateway.getCharge.mockResolvedValueOnce({ gatewayTransactionId: `fake_${id}`, status: 'pending', rawStatus: 'PROCESSING' });
+
+      const response = await api().post(`/payments/${id}/sync`).expect(200);
+
+      expect(response.body.status).toBe('processing');
+    });
+
+    it('concilia um timeout: busca pela referência e limpa o motivo provisório quando pago', async () => {
+      gateway.createCharge.mockRejectedValueOnce(new GatewayTimeoutError(8000));
+      const created = await api().post('/payments').send(validBody()).expect(504);
+      const id = created.body.details.paymentId;
+
+      const response = await api().post(`/payments/${id}/sync`).expect(200);
+
+      expect(gateway.getCharge).toHaveBeenCalledWith({ reference: id, gatewayTransactionId: null });
+      expect(response.body).toMatchObject({ status: 'paid', failure: null, gateway: { transactionId: `fake_${id}` } });
+    });
+
+    it('cobrança inexistente no gateway: processing -> failed (GATEWAY_CHARGE_NOT_FOUND)', async () => {
+      const { id } = await createProcessing();
+      gateway.getCharge.mockResolvedValueOnce(null);
+
+      const response = await api().post(`/payments/${id}/sync`).expect(200);
+
+      expect(response.body).toMatchObject({ status: 'failed', failure: { code: 'GATEWAY_CHARGE_NOT_FOUND' } });
+    });
+
+    it('pagamento que não está processing é devolvido sem consultar o gateway', async () => {
+      const { id } = await createPayment();
+
+      const response = await api().post(`/payments/${id}/sync`).expect(200);
+
+      expect(response.body.status).toBe('paid');
+      expect(gateway.getCharge).not.toHaveBeenCalled();
+    });
+
+    it('falha do gateway na consulta: 503 e o pagamento não muda', async () => {
+      const { id } = await createProcessing();
+      gateway.getCharge.mockRejectedValueOnce(new GatewayUnavailableError());
+
+      const response = await api().post(`/payments/${id}/sync`);
+
+      expect(response.status).toBe(503);
+      expect(response.body.details.paymentId).toBe(id);
+      expect((await api().get(`/payments/${id}`)).body.status).toBe('processing');
+    });
+
+    it('404: pagamento inexistente', async () => {
+      await api().post(`/payments/${UNKNOWN_ID}/sync`).expect(404);
+    });
+  });
+
+  // -------------------------------------------------------------------------
   describe('GET /products', () => {
     it('lista só os produtos ativos', async () => {
       const response = await api().get('/products').expect(200);
@@ -613,6 +695,7 @@ describe('Payments API (integração)', () => {
           '/payments',
           '/payments/{id}',
           '/payments/{id}/refund',
+          '/payments/{id}/sync',
           '/products',
           '/health',
         ]),

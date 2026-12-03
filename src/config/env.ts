@@ -1,5 +1,8 @@
-import 'dotenv/config';
+import { config as loadDotenv } from 'dotenv';
 import { z } from 'zod';
+
+// Carrega o .env (se existir) sem sobrescrever variáveis já definidas no ambiente.
+loadDotenv({ quiet: true });
 
 /**
  * Todas as configurações vêm de variáveis de ambiente e são validadas na

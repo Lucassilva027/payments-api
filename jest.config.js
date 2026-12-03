@@ -27,6 +27,10 @@ const base = {
 
 /** @type {import('jest').Config} */
 module.exports = {
+  // Os testes de integração compartilham o mesmo banco e o limpam a cada caso:
+  // arquivos rodando em paralelo apagariam os dados uns dos outros. Rodar em
+  // um único worker garante isso para qualquer forma de chamar o Jest.
+  maxWorkers: 1,
   projects: [
     {
       ...base,

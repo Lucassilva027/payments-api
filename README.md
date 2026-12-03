@@ -11,6 +11,16 @@ Desenvolvida como solução do desafio técnico para a vaga de Desenvolvedor Bac
 - validação de entrada, tratamento centralizado de erros e códigos HTTP adequados;
 - testes automatizados, inclusive dos cenários de erro.
 
+### API hospedada
+
+| | |
+|---|---|
+| **Swagger UI** | https://payments-api-fzme.onrender.com/docs |
+| **Health check** | https://payments-api-fzme.onrender.com/health |
+| **OpenAPI (JSON)** | https://payments-api-fzme.onrender.com/docs/json |
+
+Hospedada no plano gratuito do Render (ver [Deploy](#deploy-render)): se estiver ociosa, a **primeira requisição leva cerca de 1 minuto** enquanto o serviço acorda. As rotas de negócio exigem a API key no header `x-api-key` (botão **Authorize** no Swagger); a chave de avaliação é enviada junto com a entrega e não fica no repositório.
+
 ---
 
 ## Sumário
@@ -445,7 +455,7 @@ O repositório inclui um Blueprint do Render ([`render.yaml`](render.yaml)) que 
 
 1. Crie uma conta em https://render.com (pode entrar com o GitHub).
 2. No Dashboard: **New → Blueprint**, selecione este repositório e clique em **Apply**.
-3. Aguarde o deploy. A URL pública aparece no serviço `payments-api` (algo como `https://payments-api-xxxx.onrender.com`).
+3. Aguarde o deploy. A URL pública aparece no serviço `payments-api` (a deste projeto é https://payments-api-fzme.onrender.com).
 4. As API keys são geradas pelo Render: veja em **payments-api → Environment** os valores de `API_KEY` e `ADMIN_API_KEY`.
 
 Como funciona:
@@ -468,7 +478,7 @@ npm run test:integration        # só integração
 npm run test:coverage           # com relatório de cobertura em coverage/
 ```
 
-**222 testes**, com cerca de **97% de cobertura de linhas**:
+**237 testes**, com cerca de **97% de cobertura de linhas**:
 
 | Suíte                              | Tipo       | Cobre                                                                                         |
 |------------------------------------|------------|-----------------------------------------------------------------------------------------------|
@@ -478,6 +488,7 @@ npm run test:coverage           # com relatório de cobertura em coverage/
 | `gateway-http.test.ts`             | unidade    | Cliente HTTP do gateway: timeout real via `AbortSignal`, 429 com `Retry-After`, 5xx, 401, erro de rede, JSON inválido, resposta fora do contrato, credencial nunca em log |
 | `payments.routes.int.test.ts`      | integração | Todos os endpoints via Supertest, com Postgres real e gateway falso: dados inválidos (inclusive CPF), falha do gateway, pagamento recusado, recurso não encontrado, idempotência e reembolsos concorrentes, sincronização (pago, recusado, expirado, inexistente, timeout conciliado) |
 | `api-key-auth.*.test.ts`           | ambos      | Autenticação (401), autorização por papel (403), rotas públicas, documentação da segurança    |
+| `payment.examples.test.ts`         | unidade    | Os exemplos exibidos no Swagger respeitam os schemas e a máquina de estados (a documentação não diverge do código) |
 | `env.test.ts`, `cpf.test.ts`, `health.routes.test.ts` | unidade | Configuração (obrigatórias, padrões, variáveis vazias, valores nunca na mensagem de erro), validação e máscara de CPF, health check |
 
 Garantias da infraestrutura de testes:
@@ -533,7 +544,7 @@ Garantias da infraestrutura de testes:
 **Como o código foi revisado, validado e testado:**
 
 - O desenvolvimento seguiu etapas incrementais. Ao fim de cada etapa, a IA apresentou os arquivos, as decisões técnicas e as mensagens de commit propostas, e **cada commit só foi feito após a minha aprovação explícita**, por isso o histórico tem commits pequenos e coerentes.
-- Validação automatizada em cada etapa: checagem de tipos (`tsc` em modo estrito), a suíte de testes (222 testes, incluindo todos os cenários de erro exigidos), CI no GitHub Actions e a verificação de que cada commit compila isoladamente.
+- Validação automatizada em cada etapa: checagem de tipos (`tsc` em modo estrito), a suíte de testes (237 testes, incluindo todos os cenários de erro exigidos), CI no GitHub Actions e a verificação de que cada commit compila isoladamente.
 - Validação manual: roteiros de requisições contra o banco real, subida completa via `docker compose` a partir de um clone limpo, e **teste ponta a ponta da API contra o sandbox real da Pagsmile** (criação da cobrança PIX, consulta, recusa de simulação e de reembolso indevido), conferindo que credenciais e dados pessoais não aparecem nos logs.
 - Os testes revelaram problemas reais que foram corrigidos antes de cada commit (detalhados no histórico do Git e na tabela acima).
 

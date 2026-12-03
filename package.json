@@ -19,7 +19,8 @@
     "prisma:deploy": "prisma migrate deploy",
     "db:seed": "prisma db seed",
     "test:unit": "jest --selectProjects unit",
-    "test:integration": "jest --selectProjects integration --runInBand"
+    "test:integration": "jest --selectProjects integration --runInBand",
+    "webhook:simulate": "tsx scripts/simulate-pagsmile-webhook.ts"
   },
   "prisma": {
     "seed": "tsx prisma/seed.ts"

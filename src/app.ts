@@ -13,6 +13,8 @@ import {
 import { env } from './config/env';
 import './config/zod';
 import { healthRoutes } from './modules/health/health.routes';
+import { ProductRepository } from './modules/products/product.repository';
+import { productsRoutes } from './modules/products/products.routes';
 import { registerErrorHandler } from './shared/http/error-handler';
 
 /**
@@ -72,7 +74,10 @@ export async function buildApp(deps: AppDependencies, options: BuildAppOptions =
         version: '1.0.0',
       },
       servers: [{ url: `http://localhost:${env.PORT}`, description: 'Ambiente local' }],
-      tags: [{ name: 'Health', description: 'Disponibilidade da API' }],
+      tags: [
+        { name: 'Products', description: 'Catálogo de produtos digitais' },
+        { name: 'Health', description: 'Disponibilidade da API' },
+      ],
     },
     transform: jsonSchemaTransform,
   });
@@ -90,6 +95,8 @@ export async function buildApp(deps: AppDependencies, options: BuildAppOptions =
       await deps.prisma.$queryRaw`SELECT 1`;
     },
   });
+
+  await app.register(productsRoutes, { productRepository: new ProductRepository(deps.prisma) });
 
   return app;
 }

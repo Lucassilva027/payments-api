@@ -11,7 +11,9 @@ import {
   type ZodTypeProvider,
 } from 'fastify-type-provider-zod';
 import { env } from './config/env';
+import './config/zod';
 import { healthRoutes } from './modules/health/health.routes';
+import { registerErrorHandler } from './shared/http/error-handler';
 
 /**
  * Dependências externas do app. Recebê-las por parâmetro (em vez de importar
@@ -49,6 +51,7 @@ export async function buildApp(deps: AppDependencies, options: BuildAppOptions =
 
   app.setValidatorCompiler(validatorCompiler);
   app.setSerializerCompiler(serializerCompiler);
+  registerErrorHandler(app);
 
   await app.register(helmet, {
     contentSecurityPolicy: {

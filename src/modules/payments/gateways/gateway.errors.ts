@@ -35,6 +35,7 @@ export class GatewayRateLimitError extends PaymentGatewayError {
       'O gateway de pagamento está limitando requisições. Tente novamente em instantes.',
       { retryAfterSeconds },
     );
+    this.headers['Retry-After'] = String(retryAfterSeconds);
   }
 }
 

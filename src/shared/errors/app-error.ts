@@ -7,14 +7,24 @@
  * `{ code, message, details }` com o status HTTP correspondente.
  */
 export class AppError extends Error {
+  /** Headers HTTP extras a enviar com a resposta de erro (ex.: Retry-After). */
+  readonly headers: Record<string, string> = {};
+
   constructor(
     readonly statusCode: number,
     readonly code: string,
     message: string,
-    readonly details?: unknown,
+    public details?: unknown,
   ) {
     super(message);
     this.name = new.target.name;
+  }
+
+  /** Acrescenta contexto ao erro (ex.: o ID do pagamento afetado). */
+  withDetails(extra: Record<string, unknown>): this {
+    const current = this.details && typeof this.details === 'object' ? this.details : {};
+    this.details = { ...current, ...extra };
+    return this;
   }
 }
 

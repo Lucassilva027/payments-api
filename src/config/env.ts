@@ -14,6 +14,13 @@ const envSchema = z.object({
     .enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent'])
     .default('info'),
   DATABASE_URL: z.url({ protocol: /^postgres(ql)?$/ }),
+
+  // Gateway Juntos Se Faz (ambiente de staging)
+  JUNTOS_SE_FAZ_BASE_URL: z
+    .url({ protocol: /^https?$/ })
+    .default('https://www.juntosefaz.com.br/gateway/api/v1'),
+  JUNTOS_SE_FAZ_TOKEN: z.string().trim().min(1),
+  GATEWAY_TIMEOUT_MS: z.coerce.number().int().positive().max(60_000).default(8_000),
 });
 
 export type Env = z.infer<typeof envSchema>;

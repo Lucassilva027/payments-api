@@ -20,7 +20,7 @@ services:
       timeout: 3s
       retries: 10
 
-  # Aplica as migrations (e o seed) e termina. A API só sobe depois disso.
+  # Aplica as migrations e o seed (idempotente) e termina. A API só sobe depois disso.
   migrate:
     build:
       context: .
@@ -30,7 +30,7 @@ services:
         required: false
     environment:
       DATABASE_URL: postgresql://${POSTGRES_USER:-payments}:${POSTGRES_PASSWORD:-payments}@postgres:5432/${POSTGRES_DB:-payments}?schema=public
-    command: ["npx", "prisma", "migrate", "deploy"]
+    command: ["sh", "-c", "npx prisma migrate deploy && npx prisma db seed"]
     depends_on:
       postgres:
         condition: service_healthy

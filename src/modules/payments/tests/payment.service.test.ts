@@ -373,3 +373,75 @@ describe('helpers', () => {
     expect(parseDateBoundary('2026-12-03T10:30:00-03:00', 'end').toISOString()).toBe('2026-12-03T13:30:00.000Z');
   });
 });
+
+describe('PaymentService.handleGatewayNotification', () => {
+  const PAYMENT_ID = '0b9a3c1e-1111-4222-8333-444455556666';
+  const base = {
+    provider: 'pagsmile',
+    reference: PAYMENT_ID,
+    gatewayTransactionId: 'gw-1',
+    rawStatus: 'SUCCESS',
+    status: 'approved' as const,
+  };
+
+  it('evento já registrado: duplicate, sem consultar nem alterar o pagamento', async () => {
+    const { service, payments, webhookEvents } = setup();
+    webhookEvents.exists.mockResolvedValueOnce(true);
+
+    const result = await service.handleGatewayNotification(base);
+
+    expect(result.outcome).toBe('duplicate');
+    expect(payments.findById).not.toHaveBeenCalled();
+    expect(webhookEvents.record).not.toHaveBeenCalled();
+  });
+
+  it('processing + SUCCESS: aplica, grava o evento com a chave trade_no:status', async () => {
+    const { service, payments, webhookEvents } = setup();
+    payments.findById.mockResolvedValueOnce(
+      fakePayment({ id: PAYMENT_ID, status: 'processing', gatewayTransactionId: 'gw-1' }),
+    );
+
+    const result = await service.handleGatewayNotification(base);
+
+    expect(result).toEqual({ outcome: 'applied', paymentId: PAYMENT_ID, paymentStatus: 'paid' });
+    expect(payments.transition).toHaveBeenCalledWith(PAYMENT_ID, 'processing', 'paid', expect.any(Object));
+    expect(webhookEvents.record).toHaveBeenCalledWith({
+      provider: 'pagsmile',
+      eventKey: 'gw-1:SUCCESS',
+      paymentId: PAYMENT_ID,
+      rawStatus: 'SUCCESS',
+      outcome: 'applied',
+    });
+  });
+
+  it('referência que não é UUID: ignored, sem consultar o banco', async () => {
+    const { service, payments, webhookEvents } = setup();
+
+    const result = await service.handleGatewayNotification({ ...base, reference: 'pedido-123' });
+
+    expect(result.outcome).toBe('ignored');
+    expect(payments.findById).not.toHaveBeenCalled();
+    expect(webhookEvents.record).toHaveBeenCalledWith(expect.objectContaining({ paymentId: null, outcome: 'ignored' }));
+  });
+
+  it('corrida: outra entrega mudou o pagamento antes (409 interno) -> duplicate, sem gravar o evento', async () => {
+    const { service, payments, webhookEvents } = setup();
+    payments.findById.mockResolvedValueOnce(fakePayment({ id: PAYMENT_ID, status: 'processing' }));
+    payments.transition.mockRejectedValueOnce(new PaymentStatusChangedError(PAYMENT_ID, 'processing'));
+
+    const result = await service.handleGatewayNotification(base);
+
+    expect(result.outcome).toBe('duplicate');
+    expect(webhookEvents.record).not.toHaveBeenCalled();
+  });
+
+  it('corrida: outra entrega gravou o evento primeiro (UNIQUE) -> duplicate', async () => {
+    const { service, payments, webhookEvents } = setup();
+    payments.findById.mockResolvedValueOnce(fakePayment({ id: PAYMENT_ID, status: 'failed' }));
+    webhookEvents.record.mockResolvedValueOnce(false);
+
+    const result = await service.handleGatewayNotification(base);
+
+    expect(result.outcome).toBe('duplicate');
+  });
+});

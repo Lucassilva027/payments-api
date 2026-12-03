@@ -81,7 +81,9 @@ export async function buildApp(deps: AppDependencies, options: BuildAppOptions =
           'integrada ao gateway Pagsmile em ambiente sandbox.',
         version: '1.0.0',
       },
-      servers: [{ url: `http://localhost:${env.PORT}`, description: 'Ambiente local' }],
+      // URL relativa: o "Try it out" do Swagger chama o mesmo endereço em que a
+      // documentação foi aberta (localhost ou o domínio do deploy).
+      servers: [{ url: '/', description: 'Este servidor' }],
       tags: [
         { name: 'Payments', description: 'Criação, consulta, histórico, sincronização e reembolso de pagamentos' },
         { name: 'Products', description: 'Catálogo de produtos digitais' },

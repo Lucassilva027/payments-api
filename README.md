@@ -11,20 +11,34 @@ Desenvolvida como solução do desafio técnico para a vaga de Desenvolvedor Bac
 - validação de entrada, tratamento centralizado de erros e códigos HTTP adequados;
 - testes automatizados, inclusive dos cenários de erro.
 
-### API hospedada
+## Avaliação rápida (5 minutos)
 
-| | |
-|---|---|
-| **Swagger UI** | https://payments-api-fzme.onrender.com/docs |
-| **Health check** | https://payments-api-fzme.onrender.com/health |
-| **OpenAPI (JSON)** | https://payments-api-fzme.onrender.com/docs/json |
+**API hospedada:** Swagger em https://payments-api-fzme.onrender.com/docs (health: [`/health`](https://payments-api-fzme.onrender.com/health), OpenAPI: [`/docs/json`](https://payments-api-fzme.onrender.com/docs/json)). Plano gratuito do Render: se estiver ociosa, a **primeira requisição leva cerca de 1 minuto**. A API key de avaliação foi enviada junto com a entrega (não fica no repositório).
 
-Hospedada no plano gratuito do Render (ver [Deploy](#deploy-render)): se estiver ociosa, a **primeira requisição leva cerca de 1 minuto** enquanto o serviço acorda. As rotas de negócio exigem a API key no header `x-api-key` (botão **Authorize** no Swagger); a chave de avaliação é enviada junto com a entrega e não fica no repositório.
+**Ou localmente**, sem cadastro em nada: `cp .env.example .env && docker compose up -d --build` e abra http://localhost:3333/docs (a `API_KEY` está no `.env`).
+
+**Roteiro no Swagger** (clique em **Authorize** e informe a API key):
+
+| # | Ação | Resultado esperado |
+|---|------|--------------------|
+| 1 | `POST /payments` com o exemplo pré-preenchido | **201**: pagamento `processing` com cobrança PIX real criada no sandbox da Pagsmile (`gateway.transactionId`, `pixCode`) e total calculado pelo servidor |
+| 2 | `GET /payments/{id}` com o `id` da resposta | Detalhes, itens e histórico `pending → processing` |
+| 3 | `POST /payments/{id}/sync` | Consulta real à Pagsmile; continua `processing` (o PIX do sandbox não é pago) |
+| 4 | Repetir o passo 1 com o header `idempotency-key` preenchido (ex.: `teste-123`), duas vezes | 201 e depois **200** com o mesmo pagamento e `Idempotent-Replayed: true` |
+| 5 | `POST /payments` com `"document": "11032341883"` ou com `"amountInCents": 1` no corpo | **400** apontando o campo (CPF inválido / campo não permitido) |
+| 6 | `POST /payments/{id}/refund` | **403** com a API key de cliente; reembolso exige a chave de administrador |
+| 7 | `GET /payments?status=processing&pageSize=5` | Histórico filtrado e paginado |
+| 8 | **Local:** `npm run webhook:simulate -- <id>` e depois `npm run webhook:simulate -- <id> REFUNDED` | Webhook assinado como a Pagsmile assina: `processing → paid → refunded`; repetir o comando dá `outcome: "duplicate"` ([detalhes](#webhooks-notificações-da-pagsmile)) |
+
+O PIX do sandbox não pode ser pago, por isso o passo 8 simula a notificação de pagamento. As falhas do gateway (timeout, 429, 5xx) não são reproduzíveis no sandbox e estão cobertas pelos [testes automatizados](#testes) (CI verde no badge acima).
+
+> As credenciais da Pagsmile no `.env.example` e no `render.yaml` são as **públicas de sandbox** publicadas na [documentação da Pagsmile](https://docs.pagsmile.com/payin/submit-a-payin/brazil/pix) e não movimentam dinheiro; nenhum segredo real é versionado (ver [Variáveis de ambiente](#variáveis-de-ambiente)).
 
 ---
 
 ## Sumário
 
+- [Avaliação rápida (5 minutos)](#avaliação-rápida-5-minutos)
 - [Execução rápida (Docker)](#execução-rápida-docker)
 - [Tecnologias](#tecnologias)
 - [Arquitetura](#arquitetura)
@@ -140,6 +154,7 @@ O `PaymentService` depende da **interface** `PaymentGateway`, não da Pagsmile d
 | `payments`               | Status, método, total em centavos, comprador (nome, e-mail, CPF), chave e hash de idempotência, gateway que processou, dados do gateway, motivo de falha. |
 | `payment_items`          | Itens com **cópia** do nome e do preço no momento da compra (mudanças no catálogo não alteram pedidos antigos). |
 | `payment_status_history` | Uma linha por transição (`from`, `to`, motivo, timestamp): trilha de auditoria.                                |
+| `webhook_events`         | Notificações recebidas do gateway (`UNIQUE` em provedor + `trade_no:status`): idempotência e auditoria dos webhooks. |
 
 Valores monetários são inteiros em **centavos** (sem erro de arredondamento). Status, método e tipo de produto são `ENUM`s no Postgres, e `CHECK` constraints garantem valores e quantidades positivos no próprio banco.
 
@@ -201,6 +216,22 @@ Detalhes:
 - **Timeout × erro definitivo.** No timeout a cobrança *pode* ter sido criada no gateway, então o pagamento não é marcado como `failed`: fica `processing` com `failure.code = GATEWAY_TIMEOUT`. Depois, `POST /payments/{id}/sync` consulta a Pagsmile **pela referência** (`out_trade_no`): se a cobrança existe, aplica o status real; se não existe, marca `failed` (`GATEWAY_CHARGE_NOT_FOUND`).
 - **Sem retry automático do POST de criação.** Reenviar automaticamente poderia gerar cobrança duplicada em gateways sem idempotência. O cliente decide se tenta de novo, e a `Idempotency-Key` da API torna essa nova tentativa segura.
 - Nas falhas, a resposta traz `details.paymentId`, para o cliente consultar ou sincronizar o pagamento depois.
+
+### Webhooks (notificações da Pagsmile)
+
+Quando o status de uma cobrança muda, a Pagsmile envia um `POST` para a `notify_url` (`PAGSMILE_NOTIFY_URL`). A API recebe em **`POST /webhooks/pagsmile`**:
+
+| Etapa | Comportamento |
+|-------|---------------|
+| Autenticação | Sem API key: o header `Pagsmile-Signature: t=<unix>,v2=<hex>` precisa ser o **HMAC-SHA256 do corpo bruto** com `PAGSMILE_WEBHOOK_SECRET`, comparado em tempo constante. Assinatura ausente, inválida ou com mais de **5 minutos** (proteção contra replay) → `401 INVALID_SIGNATURE`. A assinatura é conferida antes de qualquer validação do corpo. |
+| Origem | O `app_id` precisa ser o desta loja (`422 WEBHOOK_APP_MISMATCH`), e o `trade_no` precisa ser a cobrança gravada no pagamento. |
+| Aplicação | `processing` → `paid` ou `failed` (mesma regra do `sync`); `paid` + `REFUNDED` → `refunded` (reembolso confirmado). Qualquer outra combinação (pagamento inexistente, estado final, notificação fora de ordem, status desconhecido) é registrada e ignorada. |
+| Idempotência | Cada evento (`trade_no:trade_status`) é gravado em `webhook_events` com `UNIQUE`; o reenvio do mesmo evento responde `outcome: "duplicate"` sem reaplicar nada. Entregas simultâneas também aplicam a mudança uma única vez (transições condicionais no banco). |
+| Resposta | `200 { "result": "success", "outcome": "applied" \| "ignored" \| "duplicate" }`, o formato que a Pagsmile espera para parar de reenviar. |
+
+**Testar localmente:** `npm run webhook:simulate -- <paymentId> [STATUS] [--url <api>]` monta a mesma notificação que a Pagsmile enviaria, assina com o `PAGSMILE_WEBHOOK_SECRET` do `.env` e envia (padrão `SUCCESS`; use `REFUNDED`, `EXPIRED`, `REFUSED`...).
+
+> Depois de um pagamento simulado como pago, o `POST /payments/{id}/refund` responde 502: a Pagsmile real sabe que aquele PIX nunca foi pago e recusa o reembolso. É o comportamento correto. Para demonstrar `paid → refunded`, use o webhook `REFUNDED`.
 - O motivo técnico (por exemplo `invalid-signature`) vai **só para o log**. O cliente recebe uma mensagem genérica, e as credenciais **nunca** aparecem em respostas nem em logs (há testes que verificam isso).
 
 ---
@@ -211,7 +242,7 @@ Detalhes:
 stateDiagram-v2
     [*] --> pending: pagamento registrado
     pending --> processing: enviado ao gateway
-    processing --> paid: gateway aprovou (na criação ou via sync)
+    processing --> paid: gateway aprovou (na criação, via sync ou webhook)
     processing --> failed: recusado, cancelado, expirado ou falha definitiva
     paid --> refunded: reembolso (admin)
     failed --> [*]
@@ -282,6 +313,7 @@ Todas as rotas, exceto `/health` e `/docs`, exigem o header `x-api-key`.
 | POST   | `/payments/:id/sync`    | client    | Consulta o gateway e atualiza um pagamento `processing` (conciliação)    | 200, 400, 401, 404, 409, 502, 503, 504 |
 | POST   | `/payments/:id/refund`  | **admin** | Reembolsa um pagamento `paid`                                            | 200, 400, 401, 403, 404, 409, 422, 502, 503, 504 |
 | GET    | `/products`             | client    | Catálogo de produtos ativos (para obter os `productId`)                  | 200, 401                           |
+| POST   | `/webhooks/pagsmile`    | assinatura HMAC | Recebe notificações de status da Pagsmile ([detalhes](#webhooks-notificações-da-pagsmile)) | 200, 400, 401, 422, 503 |
 | GET    | `/health`               | público   | Status da API e do banco                                                 | 200, 503                           |
 
 **Filtros de `GET /payments`** (todos opcionais e combináveis): `status`, `buyerEmail` (sem diferenciar maiúsculas), `createdFrom` e `createdTo` (`YYYY-MM-DD`, que considera o dia inteiro, ou data-hora ISO 8601), `page` (padrão 1) e `pageSize` (padrão 20, máximo 100). A ordem é do mais recente para o mais antigo. A resposta traz `meta: { page, pageSize, total, totalPages }`.
@@ -355,13 +387,14 @@ Todas as respostas de erro seguem o mesmo formato:
 | HTTP | `code`                                                                 | Quando                                                      |
 |------|------------------------------------------------------------------------|-------------------------------------------------------------|
 | 400  | `VALIDATION_ERROR`, `INVALID_JSON`                                     | Corpo, parâmetros, query ou headers inválidos               |
-| 401  | `UNAUTHORIZED`                                                         | API key ausente ou inválida                                 |
+| 401  | `UNAUTHORIZED`, `INVALID_SIGNATURE`                                    | API key ausente ou inválida; assinatura do webhook inválida |
 | 403  | `FORBIDDEN`                                                            | API key sem permissão (reembolso com a chave de client)     |
 | 404  | `NOT_FOUND`, `ROUTE_NOT_FOUND`                                         | Pagamento ou rota inexistente                               |
 | 409  | `PAYMENT_STATUS_CHANGED`                                               | Status alterado por outra operação simultânea              |
-| 422  | `PRODUCT_NOT_AVAILABLE`, `IDEMPOTENCY_KEY_REUSED`, `PAYMENT_NOT_REFUNDABLE` | Regra de negócio violada |
+| 429  | `RATE_LIMITED`                                                         | Limite de requisições por IP excedido (header `Retry-After`) |
+| 422  | `PRODUCT_NOT_AVAILABLE`, `IDEMPOTENCY_KEY_REUSED`, `PAYMENT_NOT_REFUNDABLE`, `WEBHOOK_APP_MISMATCH` | Regra de negócio violada |
 | 502  | `GATEWAY_ERROR`, `GATEWAY_INVALID_RESPONSE`                            | Gateway respondeu com erro ou resposta inválida             |
-| 503  | `GATEWAY_UNAVAILABLE`, `GATEWAY_RATE_LIMITED`                          | Gateway fora do ar ou limitando requisições                 |
+| 503  | `GATEWAY_UNAVAILABLE`, `GATEWAY_RATE_LIMITED`, `WEBHOOK_NOT_CONFIGURED` | Gateway fora do ar ou limitando requisições; webhook sem chave configurada |
 | 504  | `GATEWAY_TIMEOUT`                                                      | Gateway não respondeu a tempo                               |
 | 500  | `INTERNAL_ERROR`                                                       | Erro inesperado (detalhes apenas no log)                    |
 
@@ -406,11 +439,14 @@ Copie `.env.example` para `.env`. O `.env` está no `.gitignore` e **nunca** dev
 | `APP_HOST_PORT`          | não         | `3333`                                          | Porta da API publicada pelo Compose                             |
 | `API_KEY`                | **sim**     | —                                               | Chave do papel `client` (mín. 32 caracteres)                    |
 | `ADMIN_API_KEY`          | **sim**     | —                                               | Chave do papel `admin`, diferente da `API_KEY`                  |
+| `RATE_LIMIT_MAX`         | não         | `100`                                           | Requisições por minuto, por IP, nas rotas de negócio            |
+| `TRUST_PROXY`            | não         | `false`                                         | `true` atrás de proxy reverso (Render), para usar o IP real     |
 | `GATEWAY_TIMEOUT_MS`     | não         | `8000`                                          | Timeout das chamadas ao gateway (máx. 60000)                    |
 | `PAGSMILE_BASE_URL`      | não         | `https://gateway-test.pagsmile.com`             | URL do gateway Pagsmile (sandbox)                               |
 | `PAGSMILE_APP_ID`        | **sim**     | —                                               | App ID (o `.env.example` traz o de sandbox público)             |
 | `PAGSMILE_SECURITY_KEY`  | **sim**     | —                                               | Security key (o `.env.example` traz a de sandbox pública)       |
-| `PAGSMILE_NOTIFY_URL`    | não         | `http://localhost:3333/webhooks/pagsmile`       | URL de notificação exigida pela API da Pagsmile (ver limitações) |
+| `PAGSMILE_NOTIFY_URL`    | não         | `http://localhost:3333/webhooks/pagsmile`       | URL que a Pagsmile chama com as notificações (webhook)          |
+| `PAGSMILE_WEBHOOK_SECRET` | não        | —                                               | Chave que valida a assinatura dos webhooks (mín. 16 caracteres); sem ela, o webhook responde 503 |
 | `TEST_DATABASE_URL`      | não         | `postgresql://payments:payments@localhost:5432/payments_test` | Banco dos testes de integração (nome deve terminar em `_test`) |
 
 Para gerar API keys aleatórias:
@@ -478,7 +514,7 @@ npm run test:integration        # só integração
 npm run test:coverage           # com relatório de cobertura em coverage/
 ```
 
-**237 testes**, com cerca de **97% de cobertura de linhas**:
+**282 testes**, com cerca de **97% de cobertura de linhas**:
 
 | Suíte                              | Tipo       | Cobre                                                                                         |
 |------------------------------------|------------|-----------------------------------------------------------------------------------------------|
@@ -488,6 +524,9 @@ npm run test:coverage           # com relatório de cobertura em coverage/
 | `gateway-http.test.ts`             | unidade    | Cliente HTTP do gateway: timeout real via `AbortSignal`, 429 com `Retry-After`, 5xx, 401, erro de rede, JSON inválido, resposta fora do contrato, credencial nunca em log |
 | `payments.routes.int.test.ts`      | integração | Todos os endpoints via Supertest, com Postgres real e gateway falso: dados inválidos (inclusive CPF), falha do gateway, pagamento recusado, recurso não encontrado, idempotência e reembolsos concorrentes, sincronização (pago, recusado, expirado, inexistente, timeout conciliado) |
 | `api-key-auth.*.test.ts`           | ambos      | Autenticação (401), autorização por papel (403), rotas públicas, documentação da segurança    |
+| `pagsmile-webhook.int.test.ts`     | integração | Webhook: aplicação de cada status, fluxo `paid → refunded`, reenvio e entregas simultâneas (idempotência), assinatura ausente/inválida/expirada, corpo adulterado, outro app, webhook não configurado |
+| `pagsmile-signature.test.ts`       | unidade    | Geração e verificação da assinatura HMAC: formato, corpo alterado, JSON reformatado, outra chave, replay |
+| `rate-limit.int.test.ts`           | integração | Limite por IP: 429 no formato padrão com `Retry-After`, chaves inválidas contam, health e docs livres |
 | `payment.examples.test.ts`         | unidade    | Os exemplos exibidos no Swagger respeitam os schemas e a máquina de estados (a documentação não diverge do código) |
 | `env.test.ts`, `cpf.test.ts`, `health.routes.test.ts` | unidade | Configuração (obrigatórias, padrões, variáveis vazias, valores nunca na mensagem de erro), validação e máscara de CPF, health check |
 
@@ -507,6 +546,8 @@ Garantias da infraestrutura de testes:
 - **O preço vem do servidor.** O cliente envia apenas `productId` e `quantity`; corpos com campos extras são rejeitados.
 - **Credenciais apenas em variáveis de ambiente.** As credenciais do gateway só existem no header `Authorization` das chamadas ao gateway. Os logs mascaram `authorization`, `x-api-key` e `cookie`, e erros do gateway chegam ao cliente com mensagem genérica.
 - **Dados pessoais (LGPD):** do comprador, apenas nome, e-mail e CPF (este exigido pela Pagsmile). O CPF é validado, gravado só com dígitos, **devolvido sempre mascarado** (`***.323.418-**`) e nunca escrito em logs; o `buyer_id` enviado ao gateway é um hash do e-mail. Nenhum dado de cartão é coletado.
+- **Webhooks autenticados por assinatura:** HMAC-SHA256 do corpo bruto com comparação em tempo constante, tolerância de 5 minutos contra replay e verificação do `app_id`, antes de qualquer validação ou efeito.
+- **Limite de requisições** por IP nas rotas de negócio (`RATE_LIMIT_MAX`, padrão 100/min), com resposta `429 RATE_LIMITED` e `Retry-After`. Conta também as tentativas com API key inválida, o que limita a força bruta de chaves. `/health` e `/docs` ficam de fora.
 - **Cabeçalhos de segurança** via helmet, CORS fechado, limite de 64 KB no corpo.
 - **Container:** a imagem final roda como usuário sem privilégios (`node`), sem CLI do Prisma, TypeScript ou dependências de desenvolvimento. O Postgres é publicado apenas em `127.0.0.1`.
 - **Integridade no banco:** `CHECK` constraints, `ENUM`s, `UNIQUE` na chave de idempotência e chaves estrangeiras.
@@ -515,8 +556,8 @@ Garantias da infraestrutura de testes:
 
 ## Decisões e limitações conhecidas
 
-- **O PIX do sandbox não pode ser pago.** A documentação da Pagsmile não descreve como simular o pagamento de um PIX no sandbox, então um pagamento criado ali fica `processing` até expirar. Por isso o fluxo `paid → refunded` **não é demonstrável ao vivo no sandbox**; ele está coberto pelos testes automatizados (com gateway falso que simula a aprovação).
-- **Webhooks não implementados.** A Pagsmile envia notificações assinadas (HMAC-SHA256 no header `Pagsmile-Signature`) para `PAGSMILE_NOTIFY_URL`, mas a chave de assinatura pertence à conta do lojista, e as credenciais públicas de sandbox não a incluem. Além disso, o sandbox não alcança `localhost`. A conciliação é feita por consulta ativa (`POST /payments/{id}/sync`); com uma conta própria, um receptor de webhooks validaria a assinatura e chamaria a mesma lógica de sincronização.
+- **O PIX do sandbox não pode ser pago.** A documentação da Pagsmile não descreve como simular o pagamento de um PIX no sandbox, então um pagamento criado ali fica `processing` até expirar. O fluxo `paid → refunded` é demonstrado com webhooks simulados (`npm run webhook:simulate`) e coberto pelos testes automatizados.
+- **Webhooks reais do sandbox não foram recebidos.** O receptor está implementado e testado, mas a chave que assina as notificações pertence à conta do lojista, e as credenciais públicas de sandbox não a incluem; além disso, o sandbox não alcança `localhost`. Com uma conta própria, basta configurar `PAGSMILE_WEBHOOK_SECRET` e `PAGSMILE_NOTIFY_URL`. A documentação da Pagsmile não deixa claro se o timestamp `t` entra no cálculo do HMAC; a implementação segue o texto (HMAC só do corpo) e usa `t` para recusar notificações antigas. Enquanto isso, a conciliação também pode ser feita por consulta ativa (`POST /payments/{id}/sync`).
 - **Reembolso assíncrono.** A Pagsmile aceita o pedido de reembolso (`REFUND_PROCESSING`) e conclui depois. A API marca o pagamento como `refunded` quando o gateway **aceita** o pedido e grava o status original em `gateway.status`. Um reembolso negado depois pelo gateway exigiria um estado intermediário (por exemplo `refunding`), que ficou fora do escopo.
 - **Credenciais de sandbox compartilhadas.** São públicas e usadas por qualquer pessoa que siga a documentação da Pagsmile; servem para avaliação, não para produção.
 - **A API key identifica o sistema integrador (a loja), não o comprador.** Um cliente autenticado vê todos os pagamentos. Login de comprador e escopo por usuário ficaram fora do MVP.
@@ -535,7 +576,7 @@ Garantias da infraestrutura de testes:
 |-------|-----------|
 | Análise do desafio | Leitura da documentação dos gateways indicados e definição do escopo (idempotência própria, banco como fonte da verdade, apenas PIX). |
 | Planejamento | Proposta das etapas de implementação, da modelagem de dados e das decisões de status HTTP, discutidas e aprovadas antes de qualquer código. |
-| Implementação | Geração do código de todas as camadas (setup, Docker, modelagem, adapters de gateway, máquina de estados, service, rotas, autenticação, conciliação) em etapas pequenas. |
+| Implementação | Geração do código de todas as camadas (setup, Docker, modelagem, adapters de gateway, máquina de estados, service, rotas, autenticação, conciliação, rate limit, webhooks) em etapas pequenas. |
 | Troca de gateway | Quando o token do Juntos Se Faz se mostrou dependente de um pagamento, pesquisa da documentação da Pagsmile e testes com chamadas reais ao sandbox (credenciais públicas, consulta, erros) antes de decidir a troca, seguida do novo adapter, da extração do cliente HTTP e da remoção do código do Juntos Se Faz. |
 | Testes | Escrita dos testes de unidade e de integração e da infraestrutura de testes (banco isolado, gateway falso, respostas reais do sandbox usadas como fixtures). |
 | Depuração | Investigação de problemas encontrados no caminho, por exemplo: pacote só-ESM quebrando o Jest, `DOMException` de timeout não reconhecido entre contextos, imagem Docker com dependências desnecessárias, testes de integração interferindo entre si quando executados em paralelo, e variável de ambiente vazia impedindo a API de subir. |
@@ -544,7 +585,7 @@ Garantias da infraestrutura de testes:
 **Como o código foi revisado, validado e testado:**
 
 - O desenvolvimento seguiu etapas incrementais. Ao fim de cada etapa, a IA apresentou os arquivos, as decisões técnicas e as mensagens de commit propostas, e **cada commit só foi feito após a minha aprovação explícita**, por isso o histórico tem commits pequenos e coerentes.
-- Validação automatizada em cada etapa: checagem de tipos (`tsc` em modo estrito), a suíte de testes (237 testes, incluindo todos os cenários de erro exigidos), CI no GitHub Actions e a verificação de que cada commit compila isoladamente.
+- Validação automatizada em cada etapa: checagem de tipos (`tsc` em modo estrito), a suíte de testes (282 testes, incluindo todos os cenários de erro exigidos), CI no GitHub Actions e a verificação de que cada commit compila isoladamente.
 - Validação manual: roteiros de requisições contra o banco real, subida completa via `docker compose` a partir de um clone limpo, e **teste ponta a ponta da API contra o sandbox real da Pagsmile** (criação da cobrança PIX, consulta, recusa de simulação e de reembolso indevido), conferindo que credenciais e dados pessoais não aparecem nos logs.
 - Os testes revelaram problemas reais que foram corrigidos antes de cada commit (detalhados no histórico do Git e na tabela acima).
 

@@ -45,3 +45,15 @@ HEALTHCHECK --interval=10s --timeout=3s --start-period=10s --retries=5 \
   CMD wget -qO- "http://127.0.0.1:${PORT:-3333}/health" > /dev/null || exit 1
 
 CMD ["node", "dist/server.js"]
+
+# ---------- release: imagem para deploy em plataformas sem "pre-deploy" ----------
+# Usada no Render (plano gratuito), que constrói o último estágio do Dockerfile e
+# não oferece um passo separado para migrations. Aplica as migrations e o seed
+# (ambos idempotentes) a cada inicialização e então sobe a API. Parte do estágio
+# build porque precisa do CLI do Prisma e do tsx (usado pelo seed).
+# O docker compose e o CI continuam usando o estágio "runtime".
+FROM build AS release
+ENV NODE_ENV=production
+USER node
+EXPOSE 3333
+CMD ["sh", "-c", "npx prisma migrate deploy && npx prisma db seed && exec node dist/server.js"]

@@ -1,0 +1,41 @@
+# Blueprint do Render: https://render.com/docs/blueprint-spec
+# Cria a API (Docker, plano gratuito) e um PostgreSQL gratuito.
+# Uso: Render Dashboard > New > Blueprint > selecionar este repositório > Apply.
+
+services:
+  - type: web
+    name: payments-api
+    runtime: docker
+    plan: free
+    # Região mais próxima do Brasil disponível no Render.
+    region: virginia
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: DATABASE_URL
+        fromDatabase:
+          name: payments-db
+          property: connectionString
+      # Chaves aleatórias (256 bits) geradas pelo Render; consulte-as no Dashboard > Environment.
+      - key: API_KEY
+        generateValue: true
+      - key: ADMIN_API_KEY
+        generateValue: true
+      # Credenciais PÚBLICAS de sandbox publicadas na documentação da Pagsmile
+      # (as mesmas do .env.example; não movimentam dinheiro real).
+      - key: PAGSMILE_BASE_URL
+        value: https://gateway-test.pagsmile.com
+      - key: PAGSMILE_APP_ID
+        value: "16258292145316638"
+      - key: PAGSMILE_SECURITY_KEY
+        value: Pagsmile_sk_d501d5dcd5298d97c06e3b28b069fcff7459f6673b21c11ea6743908396d9615
+
+databases:
+  - name: payments-db
+    plan: free
+    region: virginia
+    databaseName: payments
+    user: payments
+    postgresMajorVersion: "17"
